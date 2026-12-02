@@ -73,6 +73,36 @@ bin-dir = "{ bin }{ binary-ext }"
 [package.metadata.binstall.overrides.'cfg(target_os = "windows")']
 pkg-fmt = "zip"
 
+[package.metadata.deb]
+maintainer = "Ikhsan Satriadi <ikhsan3adi@proton.me>"
+copyright = "2026, Ikhsan Satriadi"
+depends = "$auto"
+section = "utils"
+priority = "optional"
+license-file = ["LICENSE", "0"]
+extended-description = """\
+Synchronized lyrics with animated visual stages in your terminal.
+
+Lyrachi follows the playing track through MPRIS, SMTC, MPD, \
+WebNowPlaying, MediaRemote, or AppleScript, resolves timed lyrics from \
+local files and online providers, and renders karaoke-style phrases, \
+word-level highlights, and animated stages without leaving the \
+terminal. A headless pipe and a status command support integration \
+with other tools.\
+"""
+assets = [
+  ["target/release/lyrachi", "usr/bin/", "0755"],
+  ["README.md", "usr/share/doc/lyrachi/", "644"],
+]
+
+[package.metadata.generate-rpm]
+summary = "Synchronized lyrics with animated visual stages in your terminal"
+assets = [
+  { source = "target/release/lyrachi", dest = "/usr/bin/lyrachi", mode = "755" },
+  { source = "README.md", dest = "/usr/share/doc/lyrachi/README.md", mode = "644", doc = true },
+  { source = "LICENSE", dest = "/usr/share/licenses/lyrachi/LICENSE", mode = "644", doc = true },
+]
+
 [profile.dev]
 debug = 1
 
