@@ -12,11 +12,8 @@ provides=('lyrachi')
 conflicts=('lyrachi')
 source_x86_64=("$pkgname-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/lyrachi-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("$pkgname-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/lyrachi-v$pkgver-aarch64-unknown-linux-gnu.tar.gz")
-# TODO(aur): the release assets are only reachable by the owner while the
-# repository is private; fill both hashes from the matching `.sha256` assets
-# after the v$pkgver release becomes public.
-sha256sums_x86_64=('SKIP')
-sha256sums_aarch64=('SKIP')
+sha256sums_x86_64=('03339c650e4416306be3b1833bec53dd11badf9c900dd5276fb6a6a619402b0c')
+sha256sums_aarch64=('be48fa32279191f8d50e3bfc5a692b5e5d68a6e949a632eb3c290143550c94ee')
 
 # The release assets are prebuilt glibc binaries; no build step applies and
 # check() is skipped for the same reason as the source package.
