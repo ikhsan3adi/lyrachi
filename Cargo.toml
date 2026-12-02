@@ -64,6 +64,15 @@ default = ["ytmusic"]
 ytmusic = []
 experimental-providers = ["dep:base64", "dep:flate2"]
 
+# cargo-binstall: release assets hold the binary at the archive root, so the
+# default directory search cannot find it; point bin-dir at the file itself.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }{ archive-suffix }"
+bin-dir = "{ bin }{ binary-ext }"
+
+[package.metadata.binstall.overrides.'cfg(target_os = "windows")']
+pkg-fmt = "zip"
+
 [profile.dev]
 debug = 1
 
