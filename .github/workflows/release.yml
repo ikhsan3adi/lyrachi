@@ -40,7 +40,7 @@ jobs:
             os: macos-15-intel
             format: tar.gz
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
@@ -58,6 +58,31 @@ jobs:
           --format "${{ matrix.format }}"
           --out dist
           "${{ github.ref_name }}"
+      - name: Package the deb and rpm
+        if: contains(matrix.target, 'unknown-linux')
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          cargo install --locked --quiet cargo-deb cargo-generate-rpm
+          cargo deb --no-build --target "$TARGET"
+          mv target/debian/*.deb dist/
+          mkdir -p target/release
+          cp "target/${TARGET}/release/lyrachi" target/release/lyrachi
+          strip -s target/release/lyrachi
+          cargo generate-rpm
+          mv target/generate-rpm/*.rpm dist/
+          for f in dist/*.deb dist/*.rpm; do
+            (cd dist && sha256sum "$(basename "$f")" > "$(basename "$f").sha256")
+          done
+          dpkg-deb --info dist/*.deb >/dev/null
+          dpkg-deb --contents dist/*.deb >/dev/null
+          command -v rpm >/dev/null 2>&1 || {
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rpm
+          }
+          rpm -qip dist/*.rpm >/dev/null
+          rpm -qlp dist/*.rpm >/dev/null
       - name: Smoke test the archive
         shell: bash
         env:
