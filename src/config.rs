@@ -729,7 +729,7 @@ allowed_origins = []
 
 [providers]
 # Provider resolution order
-order = ["local", "betterlyrics", "unison", "lrclib", "lyricsplus", "ytmusic"]
+order = ["local", "betterlyrics", "unison", "lrclib", "lrcred", "lyricsplus", "ytmusic"]
 # Enable or disable network lyric providers
 network = true
 # Additional local lyric directories
@@ -1385,6 +1385,7 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("annotations = \"auto\""));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("speed = \"constant\""));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("display_mode = \"normal\""));
+        assert!(DEFAULT_CONFIG_TEMPLATE.contains("lrcred"));
     }
 
     #[test]
@@ -1500,6 +1501,7 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
                 && warning.contains("betterlyrics")
                 && warning.contains("unison")
                 && warning.contains("lrclib")
+                && warning.contains("lrcred")
                 && warning.contains("lyricsplus")
         }));
 
@@ -1510,7 +1512,7 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
     fn accepts_open_providers_in_order() {
         let path = temp_file(
             "open-provider-order",
-            "[providers]\norder = [\"local\", \"betterlyrics\", \"unison\", \"lrclib\", \"lyricsplus\"]\n",
+            "[providers]\norder = [\"local\", \"betterlyrics\", \"unison\", \"lrclib\", \"lrcred\", \"lyricsplus\"]\n",
         );
         let outcome = RuntimeConfig::resolve(&path, Vec::new(), &args(&[]));
 
@@ -1522,6 +1524,7 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
                 Provider::BetterLyrics,
                 Provider::Unison,
                 Provider::Lrclib,
+                Provider::LrcRed,
                 Provider::LyricsPlus
             ]
         );

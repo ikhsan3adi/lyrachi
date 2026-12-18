@@ -1,0 +1,39 @@
+{
+  "hits": [
+    {
+      "isrc": "USAAA0000001",
+      "title": "Yellow",
+      "artist": "Coldplay",
+      "album": "Parachutes",
+      "year": 2000,
+      "duration": 266.84,
+      "cover": "https://lrc.red/s/USAAA0000001.webp",
+      "color": "#f2c94c"
+    },
+    {
+      "isrc": "GBBBB0000002",
+      "title": "Yellow (Live)",
+      "artist": "Coldplay",
+      "album": "Live 2012",
+      "year": 2012,
+      "duration": 280.1
+    },
+    {
+      "isrc": "USCCC0000003",
+      "title": "Yellow Submarine",
+      "artist": "Cover Band",
+      "album": "Covers",
+      "year": 2018,
+      "duration": 267.0
+    },
+    {
+      "isrc": "USDDD0000004",
+      "title": "Fix You",
+      "artist": "Coldplay",
+      "album": "X&Y",
+      "year": 2005,
+      "duration": 295.0
+    }
+  ],
+  "next": null
+}

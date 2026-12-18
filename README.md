@@ -79,6 +79,7 @@ The configured `order` only breaks ties. Results are cached in SQLite; provider 
 
 - **Local**: `.lrc`, `.elrc`, `.ttml`, `.krc`, `.qrc`, and `.yrc` files next to your audio files or in your music directories. See [`examples/lyrics`](examples/lyrics) for sample files that exercise every annotation type.
 - **LRCLIB**: synced, plain, and word-synced lyrics.
+- **lrc.red**: word-timed TTML with background vocals, duet roles, translations, and romanization, falling back to enhanced LRC. Search identifies Lyrachi with a link to this repository.
 - **LyricsPlus, BetterLyrics, Unison**: network providers with rich TTML and JSON payloads, including translations and background vocals.
 - **YTMusic**: compiled in by default; drop it with `cargo build --no-default-features`.
 - **Experimental** (behind `--features experimental-providers`): Netease Cloud Music, QQ Music, and Kugou.
@@ -213,6 +214,7 @@ A spectrum visualizer and beat-synced animation are planned further out.
 ## Credits
 
 - The QRC singer-prefix rules follow the behavior of the braccato parsers (`@braccato/parsers`).
+- The lrc.red provider uses the public [lrc.red](https://lrc.red) API. lrc.red asks apps that use it to credit the service and link back to it.
 - Built with ratatui, crossterm, tachyonfx, zbus, the `windows` crate, rusqlite, notify, toml_edit, glam, and font8x8, among the dependencies listed in [Cargo.toml](Cargo.toml).
 
 ## License

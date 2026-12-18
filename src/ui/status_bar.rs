@@ -8,6 +8,7 @@ use ratatui::{
 
 use crate::core::model::SyncGranularity;
 use crate::core::text::{display_width, truncate_to_width};
+use crate::providers::ProviderId;
 
 use super::{BannerSeverity, LyricsView, UiState};
 
@@ -264,6 +265,7 @@ fn source_label(state: &UiState, detailed: bool) -> String {
         LyricsView::NotFound => "not found".to_string(),
         LyricsView::Error(_) => "error".to_string(),
         LyricsView::Loaded { track, .. } => {
+            let source = ProviderId::label_for(&track.source_provider);
             if detailed {
                 let label = state
                     .track_status_label()
@@ -272,9 +274,9 @@ fn source_label(state: &UiState, detailed: bool) -> String {
                     .confidence()
                     .map(|confidence| format!("{:.0}%", confidence * 100.0))
                     .unwrap_or_else(|| "-".to_string());
-                format!("{}/{label} {confidence}", track.source_provider)
+                format!("{source}/{label} {confidence}")
             } else {
-                track.source_provider.clone()
+                source.to_string()
             }
         }
     }

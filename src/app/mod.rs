@@ -799,7 +799,7 @@ fn spawn_load_track_preference(
         let pinned_source_label = if pref.pinned_payload_json.is_some() {
             pref.preferred_provider
                 .as_ref()
-                .map(|provider| provider.as_str().to_string())
+                .map(|provider| provider.display_name().to_string())
         } else {
             None
         };
@@ -1279,7 +1279,7 @@ pub fn handle_search_candidates(
             let items = candidates
                 .iter()
                 .map(|cand| CandidateMenuItem {
-                    provider_label: cand.provider.as_str().to_string(),
+                    provider_label: cand.provider.display_name().to_string(),
                     title: cand.title.clone(),
                     artist: cand.artist.clone(),
                     album: cand.album.clone(),
@@ -1331,7 +1331,7 @@ pub fn handle_candidate_hydrated(
             };
             state.user_offset_ms = applied.track.user_offset_ms;
             state.refetching = false;
-            state.pinned_source_label = Some(applied.provider.as_str().to_string());
+            state.pinned_source_label = Some(applied.provider.display_name().to_string());
             state.set_lyrics(applied.track.clone());
             state.close_context_menu();
             runtime.cancel_menu_requests();

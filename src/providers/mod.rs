@@ -5,6 +5,7 @@ pub mod experimental;
 mod http;
 pub mod local;
 pub mod lrclib;
+pub mod lrcred;
 pub mod lyricsplus;
 pub mod sanitize;
 pub mod score;
@@ -35,6 +36,7 @@ use crate::media::TrackMeta;
 use betterlyrics::BetterLyricsProvider;
 use local::LocalProvider;
 use lrclib::LrclibClient;
+use lrcred::LrcRedProvider;
 use lyricsplus::LyricsPlusProvider;
 use sanitize::{
     canonical_key, clean_artist, clean_text, clean_title, normalize_for_match, split_artist_title,
@@ -59,6 +61,8 @@ impl ProviderId {
     pub const Local: Self = Self(Cow::Borrowed("local"));
     #[allow(non_upper_case_globals)]
     pub const Lrclib: Self = Self(Cow::Borrowed("lrclib"));
+    #[allow(non_upper_case_globals)]
+    pub const LrcRed: Self = Self(Cow::Borrowed("lrcred"));
     #[allow(non_upper_case_globals)]
     pub const LyricsPlus: Self = Self(Cow::Borrowed("lyricsplus"));
     #[allow(non_upper_case_globals)]
@@ -88,6 +92,7 @@ impl ProviderId {
             Self::BetterLyrics,
             Self::Unison,
             Self::Lrclib,
+            Self::LrcRed,
             Self::LyricsPlus,
         ]
     }
@@ -96,10 +101,22 @@ impl ProviderId {
         self.0.as_ref()
     }
 
+    pub fn display_name(&self) -> &str {
+        Self::label_for(self.as_str())
+    }
+
+    pub fn label_for(name: &str) -> &str {
+        match name {
+            "lrcred" => "lrc.red",
+            _ => name,
+        }
+    }
+
     pub fn from_config_name(name: &str) -> Option<Self> {
         match name {
             "local" => Some(Self::Local),
             "lrclib" => Some(Self::Lrclib),
+            "lrcred" => Some(Self::LrcRed),
             "lyricsplus" => Some(Self::LyricsPlus),
             "unison" => Some(Self::Unison),
             "betterlyrics" => Some(Self::BetterLyrics),
@@ -123,19 +140,19 @@ impl ProviderId {
     pub fn valid_config_names() -> &'static str {
         #[cfg(all(feature = "ytmusic", feature = "experimental-providers"))]
         {
-            "local, betterlyrics, unison, lrclib, lyricsplus, netease, qqmusic, kugou, ytmusic"
+            "local, betterlyrics, unison, lrclib, lrcred, lyricsplus, netease, qqmusic, kugou, ytmusic"
         }
         #[cfg(all(feature = "ytmusic", not(feature = "experimental-providers")))]
         {
-            "local, betterlyrics, unison, lrclib, lyricsplus, ytmusic"
+            "local, betterlyrics, unison, lrclib, lrcred, lyricsplus, ytmusic"
         }
         #[cfg(all(not(feature = "ytmusic"), feature = "experimental-providers"))]
         {
-            "local, betterlyrics, unison, lrclib, lyricsplus, netease, qqmusic, kugou"
+            "local, betterlyrics, unison, lrclib, lrcred, lyricsplus, netease, qqmusic, kugou"
         }
         #[cfg(all(not(feature = "ytmusic"), not(feature = "experimental-providers")))]
         {
-            "local, betterlyrics, unison, lrclib, lyricsplus"
+            "local, betterlyrics, unison, lrclib, lrcred, lyricsplus"
         }
     }
 
@@ -154,6 +171,11 @@ impl ProviderId {
                 supports_search: true,
                 needs_hydration: false,
                 max_candidates: 20,
+            },
+            "lrcred" => ProviderCapabilities {
+                supports_search: false,
+                needs_hydration: false,
+                max_candidates: 1,
             },
             "lyricsplus" => ProviderCapabilities {
                 supports_search: false,
@@ -429,6 +451,7 @@ impl ProviderRegistry {
         let mut registry = Self::assemble(
             LocalProvider::new(local_dirs),
             LrclibClient::new()?,
+            LrcRedProvider::new()?,
             LyricsPlusProvider::new()?,
             UnisonProvider::new()?,
             BetterLyricsProvider::new()?,
@@ -458,6 +481,7 @@ impl ProviderRegistry {
         let mut registry = Self::assemble(
             LocalProvider::new(local_dirs),
             LrclibClient::with_base_url(base_url.clone())?,
+            LrcRedProvider::with_base_url(base_url.clone())?,
             LyricsPlusProvider::with_base_url(base_url.clone())?,
             UnisonProvider::with_base_url(base_url.clone())?,
             BetterLyricsProvider::with_base_url(base_url.clone())?,
@@ -486,6 +510,7 @@ impl ProviderRegistry {
         let mut registry = Self::assemble(
             LocalProvider::new(local_dirs),
             LrclibClient::new()?,
+            LrcRedProvider::new()?,
             LyricsPlusProvider::new()?,
             UnisonProvider::new()?,
             BetterLyricsProvider::new()?,
@@ -507,6 +532,7 @@ impl ProviderRegistry {
     fn assemble(
         local: LocalProvider,
         lrclib: LrclibClient,
+        lrcred: LrcRedProvider,
         lyricsplus: LyricsPlusProvider,
         unison: UnisonProvider,
         betterlyrics: BetterLyricsProvider,
@@ -521,6 +547,7 @@ impl ProviderRegistry {
         let mut providers: HashMap<ProviderId, Arc<dyn LyricProvider>> = HashMap::new();
         providers.insert(ProviderId::Local, local.clone());
         providers.insert(ProviderId::Lrclib, Arc::new(lrclib));
+        providers.insert(ProviderId::LrcRed, Arc::new(lrcred));
         providers.insert(ProviderId::LyricsPlus, Arc::new(lyricsplus));
         providers.insert(ProviderId::Unison, Arc::new(unison));
         providers.insert(ProviderId::BetterLyrics, Arc::new(betterlyrics));
