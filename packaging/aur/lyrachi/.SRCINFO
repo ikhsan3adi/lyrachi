@@ -1,15 +1,16 @@
 pkgbase = lyrachi
-	pkgdesc = Real-time synchronized lyrics for your music player, with rich visual stages, live in your terminal
-	pkgver = 0.2.0
+	pkgdesc = Synchronized lyrics with animated visual stages in your terminal
+	pkgver = 0.6.0
 	pkgrel = 1
 	url = https://github.com/ikhsan3adi/lyrachi
 	arch = x86_64
+	arch = aarch64
 	license = GPL3
 	makedepends = rust
 	depends = gcc-libs
 	optdepends = mpd: MPD media backend
 	options = !debug
-	source = lyrachi-0.2.0.tar.gz::https://github.com/ikhsan3adi/lyrachi/archive/refs/tags/v0.2.0.tar.gz
-	sha256sums = SKIP
+	source = lyrachi-0.6.0.crate::https://static.crates.io/crates/lyrachi/lyrachi-0.6.0.crate
+	sha256sums = 9320e8b45ee1d3f9bc96e80d46a6783b4cab50806d144e719a260f032eefb8ef
 
 pkgname = lyrachi

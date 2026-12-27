@@ -1,15 +1,18 @@
 pkgbase = lyrachi-bin
-	pkgdesc = Real-time synchronized lyrics for your music player, with rich visual stages, live in your terminal
-	pkgver = 0.2.0
+	pkgdesc = Synchronized lyrics with animated visual stages in your terminal
+	pkgver = 0.6.0
 	pkgrel = 1
 	url = https://github.com/ikhsan3adi/lyrachi
 	arch = x86_64
+	arch = aarch64
 	license = GPL3
 	depends = gcc-libs
 	optdepends = mpd: MPD media backend
 	provides = lyrachi
 	conflicts = lyrachi
-	source = lyrachi-bin-0.2.0.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.2.0/lyrachi-v0.2.0-x86_64-unknown-linux-gnu.tar.gz
-	sha256sums = REPLACE_WITH_SHA256_AFTER_RELEASE
+	source_x86_64 = lyrachi-bin-0.6.0-x86_64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.6.0/lyrachi-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = 8d1080c0910b4ee9a532c7c243c59507114a8d7d39a6341f82f1883407ab14eb
+	source_aarch64 = lyrachi-bin-0.6.0-aarch64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.6.0/lyrachi-v0.6.0-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = 3cef7c292e8e83b3df8a086df640136170e3d746c02ed38c95a2a92d04b892a4
 
 pkgname = lyrachi-bin

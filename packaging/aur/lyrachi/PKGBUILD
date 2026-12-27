@@ -1,6 +1,6 @@
 # Maintainer: Ikhsan Satriadi <ikhsan3adi@proton.me>
 pkgname=lyrachi
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Synchronized lyrics with animated visual stages in your terminal"
 arch=('x86_64' 'aarch64')
@@ -10,7 +10,7 @@ depends=('gcc-libs')
 makedepends=('rust')
 optdepends=('mpd: MPD media backend')
 source=("$pkgname-$pkgver.crate::https://static.crates.io/crates/$pkgname/$pkgname-$pkgver.crate")
-sha256sums=('7d8af1c2033811c5de79db528ea6be813408d2f8572c44640e8197fe9e16b9e5')
+sha256sums=('9320e8b45ee1d3f9bc96e80d46a6783b4cab50806d144e719a260f032eefb8ef')
 options=('!debug')
 
 prepare() {

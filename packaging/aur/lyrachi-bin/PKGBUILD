@@ -1,6 +1,6 @@
 # Maintainer: Ikhsan Satriadi <ikhsan3adi@proton.me>
 pkgname=lyrachi-bin
-pkgver=0.5.0
+pkgver=0.6.0
 pkgrel=1
 pkgdesc="Synchronized lyrics with animated visual stages in your terminal"
 arch=('x86_64' 'aarch64')
@@ -12,8 +12,8 @@ provides=('lyrachi')
 conflicts=('lyrachi')
 source_x86_64=("$pkgname-$pkgver-x86_64.tar.gz::$url/releases/download/v$pkgver/lyrachi-v$pkgver-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("$pkgname-$pkgver-aarch64.tar.gz::$url/releases/download/v$pkgver/lyrachi-v$pkgver-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=('03339c650e4416306be3b1833bec53dd11badf9c900dd5276fb6a6a619402b0c')
-sha256sums_aarch64=('be48fa32279191f8d50e3bfc5a692b5e5d68a6e949a632eb3c290143550c94ee')
+sha256sums_x86_64=('8d1080c0910b4ee9a532c7c243c59507114a8d7d39a6341f82f1883407ab14eb')
+sha256sums_aarch64=('3cef7c292e8e83b3df8a086df640136170e3d746c02ed38c95a2a92d04b892a4')
 
 # The release assets are prebuilt glibc binaries; no build step applies and
 # check() is skipped for the same reason as the source package.
