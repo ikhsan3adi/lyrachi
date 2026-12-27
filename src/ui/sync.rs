@@ -34,47 +34,74 @@ pub struct SyncPickerState {
     pub track_label: String,
     pub lines: Vec<SyncLine>,
     pub selected: usize,
+    /// First visible row. Kept here, never in the render call, so the
+    /// selection cannot scroll off screen between a key press and a draw.
     pub scroll: usize,
+    viewport_height: u16,
 }
 
 impl SyncPickerState {
-    pub fn new(track_label: String, lines: Vec<SyncLine>, active: Option<usize>) -> Self {
+    pub fn new(
+        track_label: String,
+        lines: Vec<SyncLine>,
+        active: Option<usize>,
+        viewport_height: u16,
+    ) -> Self {
         let selected = lines
             .iter()
             .position(|line| line.is_active)
             .or(active)
             .unwrap_or(0);
-        Self {
+        let mut state = Self {
             track_label,
             lines,
             selected,
             scroll: 0,
-        }
+            viewport_height,
+        };
+        state.clamp_scroll();
+        state
+    }
+
+    pub fn set_viewport_height(&mut self, height: u16) {
+        self.viewport_height = height;
+        self.clamp_scroll();
     }
 
     pub fn select_previous(&mut self) {
         self.selected = self.selected.saturating_sub(1);
+        self.clamp_scroll();
     }
 
     pub fn select_next(&mut self) {
         if self.selected + 1 < self.lines.len() {
             self.selected += 1;
         }
+        self.clamp_scroll();
     }
 
     pub fn selected_line(&self) -> Option<&SyncLine> {
         self.lines.get(self.selected)
     }
 
-    pub fn visible_rows(&self, area_height: u16) -> usize {
-        usize::from(area_height)
+    pub fn visible_rows(&self) -> usize {
+        usize::from(self.popup_height())
             .saturating_sub(usize::from(CHROME_ROWS))
             .saturating_sub(1)
             .max(1)
     }
 
-    pub fn clamp_scroll(&mut self, area_height: u16) {
-        let rows = self.visible_rows(area_height);
+    pub fn popup_height(&self) -> u16 {
+        let content_rows = u16::try_from(self.lines.len() + 1).unwrap_or(u16::MAX);
+        content_rows
+            .saturating_add(CHROME_ROWS)
+            .min(MAX_MODAL_HEIGHT)
+            .min(self.viewport_height.saturating_sub(2))
+            .max(4)
+    }
+
+    pub fn clamp_scroll(&mut self) {
+        let rows = self.visible_rows();
         if self.selected < self.scroll {
             self.scroll = self.selected;
         } else if self.selected >= self.scroll + rows {
@@ -90,21 +117,13 @@ pub fn fits_viewport(width: u16, height: u16) -> bool {
 }
 
 pub fn render(frame: &mut Frame, area: Rect, picker: &SyncPickerState, style: &ResolvedStyle) {
-    let mut picker = picker.clone();
-    picker.clamp_scroll(area.height);
-
     let width = modal_width(area.width).min(area.width.saturating_sub(2));
-    let content_rows = u16::try_from(picker.lines.len() + 1).unwrap_or(u16::MAX);
-    let height = content_rows
-        .saturating_add(CHROME_ROWS)
-        .min(MAX_MODAL_HEIGHT)
-        .min(area.height.saturating_sub(2))
-        .max(4);
+    let height = picker.popup_height().min(area.height);
     let popup = centered_rect(area, width, height);
     frame.render_widget(Clear, popup);
 
     let inner_width = usize::from(popup.width.saturating_sub(CHROME_WIDTH));
-    let rows = picker.visible_rows(popup.height);
+    let rows = picker.visible_rows();
     let end = (picker.scroll + rows).min(picker.lines.len());
 
     let mut lines = Vec::with_capacity(rows + 1);
@@ -239,6 +258,7 @@ mod tests {
                 })
                 .collect(),
             None,
+            24,
         )
     }
 
@@ -262,6 +282,35 @@ mod tests {
     }
 
     #[test]
+    fn deep_selection_stays_inside_the_visible_rows() {
+        for viewport_height in [24, 40] {
+            let mut picker = SyncPickerState::new(
+                "Artist - Title".to_string(),
+                (0..24)
+                    .map(|index| SyncLine {
+                        text: format!("line {index}"),
+                        start_ms: 0,
+                        is_active: false,
+                    })
+                    .collect(),
+                None,
+                viewport_height,
+            );
+            for _ in 0..15 {
+                picker.select_next();
+            }
+            assert_eq!(picker.selected, 15);
+            assert!(
+                picker.scroll <= picker.selected
+                    && picker.selected < picker.scroll + picker.visible_rows(),
+                "row 15 hidden at height {viewport_height}: scroll={} rows={}",
+                picker.scroll,
+                picker.visible_rows()
+            );
+        }
+    }
+
+    #[test]
     fn scroll_follows_the_selection() {
         let mut picker = SyncPickerState::new(
             "Artist - Title".to_string(),
@@ -273,18 +322,17 @@ mod tests {
                 })
                 .collect(),
             None,
+            40,
         );
         for _ in 0..20 {
             picker.select_next();
         }
-        picker.clamp_scroll(14);
         assert!(picker.scroll <= picker.selected);
-        assert!(picker.selected < picker.scroll + picker.visible_rows(14));
+        assert!(picker.selected < picker.scroll + picker.visible_rows());
 
         for _ in 0..40 {
             picker.select_previous();
         }
-        picker.clamp_scroll(14);
         assert_eq!(picker.scroll, 0);
     }
 }

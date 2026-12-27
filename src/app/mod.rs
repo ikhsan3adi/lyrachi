@@ -332,15 +332,20 @@ pub async fn run(
                             apply_active_style(&mut state, &runtime);
                         }
                     }
+                    let input_now = Instant::now();
                     let outcome = handle_input_with_runtime(
                         &mut state,
                         Some(&mut runtime),
                         &mut coordinator,
                         &mut offsets,
-                        Some(&config_file),
-                        Instant::now(),
+                        InputContext {
+                            config_file: Some(&config_file),
+                            clock: Some(&clock),
+                        },
+                        input_now,
                         event,
                     );
+
                     if outcome.quit {
                         break;
                     }
@@ -1406,7 +1411,23 @@ fn handle_input(
     now: Instant,
     event: Event,
 ) -> InputOutcome {
-    handle_input_with_runtime(state, None, coordinator, offsets, config_file, now, event)
+    handle_input_with_runtime(
+        state,
+        None,
+        coordinator,
+        offsets,
+        InputContext {
+            config_file,
+            clock: None,
+        },
+        now,
+        event,
+    )
+}
+
+struct InputContext<'a> {
+    config_file: Option<&'a Path>,
+    clock: Option<&'a PlaybackClock>,
 }
 
 fn handle_input_with_runtime(
@@ -1414,10 +1435,11 @@ fn handle_input_with_runtime(
     mut runtime: Option<&mut AppRuntime>,
     coordinator: &mut ResolveCoordinator,
     offsets: &mut DebouncedOffsetWriter,
-    config_file: Option<&Path>,
+    context: InputContext<'_>,
     now: Instant,
     event: Event,
 ) -> InputOutcome {
+    let InputContext { config_file, clock } = context;
     let Event::Key(key) = event else {
         return InputOutcome::default();
     };
@@ -1486,7 +1508,7 @@ fn handle_input_with_runtime(
         KeyAction::CycleAnnotations => {
             let filter = state.cycle_annotation_filter();
             persist_preferences(state, config_file, now);
-            if !state.style.annotations_show {
+            if annotations_hidden_by_style(state) {
                 state.show_banner_as(
                     format!("annotations: {} (hidden by style)", filter.label()),
                     BannerSeverity::Warning,
@@ -1682,7 +1704,7 @@ fn handle_input_with_runtime(
             }
             InputOutcome::default()
         }
-        KeyAction::SyncPickerConfirm => handle_sync_picker_confirm(state, now),
+        KeyAction::SyncPickerConfirm => handle_sync_picker_confirm(state, clock, now),
         KeyAction::SearchSwitchField | KeyAction::SearchBackspace | KeyAction::SearchSubmit => {
             InputOutcome::default()
         }
@@ -1876,7 +1898,18 @@ fn handle_menu_select(
     }
 }
 
-fn handle_sync_picker_confirm(state: &mut UiState, now: Instant) -> InputOutcome {
+/// True when the style hides annotation rows and nothing overrides it.
+fn annotations_hidden_by_style(state: &UiState) -> bool {
+    let cylinder_override = state.effective_display_mode() == DisplayMode::Cylinder
+        && state.cylinder_annotations == crate::ui::CylinderAnnotationMode::Show;
+    !state.style.annotations_show && !cylinder_override
+}
+
+fn handle_sync_picker_confirm(
+    state: &mut UiState,
+    clock: Option<&PlaybackClock>,
+    now: Instant,
+) -> InputOutcome {
     if state.playback != PlaybackStatus::Playing {
         state.show_banner_as(
             "Tap-to-sync needs playback running",
@@ -1893,7 +1926,10 @@ fn handle_sync_picker_confirm(state: &mut UiState, now: Instant) -> InputOutcome
         return InputOutcome::default();
     };
 
-    let offset_ms = offset_for_line(state.last_raw_ms, effective_offsets(state), start_ms);
+    // Read the clock now, not at the last draw: an open modal redraws at
+    // most once per second, which would make the tap up to a second late.
+    let raw_ms = clock.map_or(state.last_raw_ms, |clock| clock.raw_position_at(now));
+    let offset_ms = offset_for_line(raw_ms, effective_offsets(state), start_ms);
     state.close_sync_picker_at(now);
     state.show_banner(format!("offset {offset_ms:+} ms"), now);
     InputOutcome::offset(offset_ms)
@@ -2205,6 +2241,30 @@ fn effective_offsets(state: &UiState) -> EffectiveOffsets {
         user_ms: state.user_offset_ms,
         lookahead_ms: i64::try_from(state.lookahead_ms).unwrap_or(i64::MAX),
     }
+}
+
+#[cfg(test)]
+fn handle_input_test(
+    state: &mut UiState,
+    runtime: Option<&mut AppRuntime>,
+    coordinator: &mut ResolveCoordinator,
+    offsets: &mut DebouncedOffsetWriter,
+    config_file: Option<&Path>,
+    now: Instant,
+    event: Event,
+) -> InputOutcome {
+    handle_input_with_runtime(
+        state,
+        runtime,
+        coordinator,
+        offsets,
+        InputContext {
+            config_file,
+            clock: None,
+        },
+        now,
+        event,
+    )
 }
 
 #[cfg(test)]
@@ -2763,6 +2823,8 @@ mod tests {
                 state: KeyEventState::NONE,
             })
         };
+        // Redundant on purpose: the stale fields must not be what Enter uses.
+        state.last_raw_ms = 500;
 
         let opened = handle_input(
             &mut state,
@@ -2775,16 +2837,46 @@ mod tests {
         assert!(opened.offset_ms.is_none());
         assert!(state.sync_picker().is_some());
 
-        let confirmed = handle_input(
-            &mut state,
-            &mut coordinator,
-            &mut offsets,
-            None,
-            Instant::now(),
-            press(KeyCode::Enter),
-        );
-        assert_eq!(confirmed.offset_ms, Some(1_250 - 100 - 2_000));
+        let base = Instant::now();
+        let key_time = base + Duration::from_millis(300);
+        let mut clock = PlaybackClock::new();
+        clock.on_status_changed(PlaybackStatus::Playing, base);
+        clock.on_seeked(1_250, base);
+
+        let mut with_clock = |state: &mut UiState, event| {
+            handle_input_with_runtime(
+                state,
+                None,
+                &mut coordinator,
+                &mut offsets,
+                InputContext {
+                    config_file: None,
+                    clock: Some(&clock),
+                },
+                key_time,
+                event,
+            )
+        };
+        let confirmed = with_clock(&mut state, press(KeyCode::Enter));
+        // The clock reads 1,550 ms at the key press, not the 1,250 that the
+        // last redraw left behind.
+        assert_eq!(confirmed.offset_ms, Some(1_550 - 100 - 2_000));
         assert!(state.sync_picker().is_none());
+    }
+
+    #[test]
+    fn sync_picker_banner_does_not_claim_hidden_annotations_in_cylinder_show() {
+        let mut state = UiState::new();
+        state.display_mode = DisplayMode::Cylinder;
+        state.cylinder_annotations = crate::ui::CylinderAnnotationMode::Show;
+        state.style.annotations_show = false;
+        assert!(!annotations_hidden_by_style(&state));
+
+        state.cylinder_annotations = crate::ui::CylinderAnnotationMode::Auto;
+        assert!(annotations_hidden_by_style(&state));
+
+        state.style.annotations_show = true;
+        assert!(!annotations_hidden_by_style(&state));
     }
 
     #[test]
@@ -3738,7 +3830,7 @@ mod tests {
             } else {
                 KeyModifiers::NONE
             };
-            let outcome = handle_input_with_runtime(
+            let outcome = handle_input_test(
                 &mut state,
                 Some(&mut runtime),
                 &mut coordinator,
@@ -3765,7 +3857,7 @@ mod tests {
         assert_eq!(search.artist, text);
 
         // Up switches back to Artist, Down switches to Title, Tab switches
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -3780,7 +3872,7 @@ mod tests {
         };
         assert_eq!(search.active_field, crate::ui::SearchField::Title);
 
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -3796,7 +3888,7 @@ mod tests {
         assert_eq!(search.active_field, crate::ui::SearchField::Artist);
 
         // Tab switches to Title field, Backspace edits Title, Enter submits StartSearch
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -3805,7 +3897,7 @@ mod tests {
             now,
             key_event(KeyCode::Tab, KeyModifiers::NONE),
         );
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -3814,7 +3906,7 @@ mod tests {
             now,
             key_event(KeyCode::Backspace, KeyModifiers::NONE),
         );
-        let submit = handle_input_with_runtime(
+        let submit = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -3954,7 +4046,7 @@ mod tests {
             kind: KeyEventKind::Press,
             state: KeyEventState::NONE,
         });
-        let esc_outcome = handle_input_with_runtime(
+        let esc_outcome = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4031,7 +4123,7 @@ mod tests {
         };
 
         // Open ContextMenu with 'c', move down 3x to TogglePinStyle, Enter
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4041,7 +4133,7 @@ mod tests {
             press(KeyCode::Char('c')),
         );
         for _ in 0..3 {
-            handle_input_with_runtime(
+            handle_input_test(
                 &mut state,
                 Some(&mut runtime),
                 &mut coordinator,
@@ -4051,7 +4143,7 @@ mod tests {
                 press(KeyCode::Down),
             );
         }
-        let pin_out = handle_input_with_runtime(
+        let pin_out = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4067,7 +4159,7 @@ mod tests {
         ));
 
         // Re-open with Enter, move down 2x to ResetPreferredSource, Enter
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4077,7 +4169,7 @@ mod tests {
             press(KeyCode::Enter),
         );
         for _ in 0..2 {
-            handle_input_with_runtime(
+            handle_input_test(
                 &mut state,
                 Some(&mut runtime),
                 &mut coordinator,
@@ -4087,7 +4179,7 @@ mod tests {
                 press(KeyCode::Down),
             );
         }
-        let reset_out = handle_input_with_runtime(
+        let reset_out = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4221,7 +4313,7 @@ mod tests {
             })
         };
 
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4231,7 +4323,7 @@ mod tests {
             press(crossterm::event::KeyCode::Char('c')),
         );
         for _ in 0..2 {
-            handle_input_with_runtime(
+            handle_input_test(
                 &mut state,
                 Some(&mut runtime),
                 &mut coordinator,
@@ -4241,7 +4333,7 @@ mod tests {
                 press(crossterm::event::KeyCode::Down),
             );
         }
-        let outcome = handle_input_with_runtime(
+        let outcome = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4320,7 +4412,7 @@ mod tests {
                 state: crossterm::event::KeyEventState::NONE,
             })
         };
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4330,7 +4422,7 @@ mod tests {
             press(crossterm::event::KeyCode::Char('c')),
         );
         for _ in 0..3 {
-            handle_input_with_runtime(
+            handle_input_test(
                 &mut state,
                 Some(&mut runtime),
                 &mut coordinator,
@@ -4340,7 +4432,7 @@ mod tests {
                 press(crossterm::event::KeyCode::Down),
             );
         }
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4378,7 +4470,7 @@ mod tests {
         assert_eq!(state.modal, Some(UiModal::Help));
         state.resize(15, 5);
 
-        let quit_outcome = handle_input_with_runtime(
+        let quit_outcome = handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4396,7 +4488,7 @@ mod tests {
         assert!(quit_outcome.quit);
 
         // Opening help on tiny viewport should show banner rather than invisible trap
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,
@@ -4519,7 +4611,7 @@ prefix = ">> "
         let now = Instant::now();
 
         // Press Shift+S
-        handle_input_with_runtime(
+        handle_input_test(
             &mut state,
             Some(&mut runtime),
             &mut coordinator,

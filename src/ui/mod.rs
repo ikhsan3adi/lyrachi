@@ -492,10 +492,13 @@ impl UiState {
             self.recompile();
         }
         self.viewport_height = height;
-        if matches!(self.modal, Some(UiModal::Sync(_)))
-            && !sync::fits_viewport(self.viewport_width, self.viewport_height)
-        {
-            self.close_sync_picker();
+        let (width, height) = (self.viewport_width, self.viewport_height);
+        if let Some(picker) = self.sync_picker_mut() {
+            if sync::fits_viewport(width, height) {
+                picker.set_viewport_height(height);
+            } else {
+                self.close_sync_picker_at(Instant::now());
+            }
         }
         self.clamp_scroll();
     }
@@ -963,7 +966,7 @@ impl UiState {
     }
 
     pub fn open_sync_picker(&mut self, effective_ms: u64) -> Result<(), &'static str> {
-        let (track_label, lines) = {
+        let (track_label, lines, nearest_start) = {
             let LyricsView::Loaded { track, timeline } = &self.lyrics else {
                 return Err("No lyrics to sync");
             };
@@ -988,17 +991,28 @@ impl UiState {
                 .zip(timeline.lines.iter())
                 .enumerate()
                 .filter(|(_, (line, compiled))| {
-                    line.role != LineRole::BackgroundVocal
-                        && compiled.role == LineRole::Primary
-                        && !line.text.trim().is_empty()
+                    !line.text.trim().is_empty()
+                        && (line.role == LineRole::DuetSecondary
+                            || compiled.role == LineRole::Primary)
                 })
                 .map(|(index, (line, _))| sync::SyncLine {
                     text: line.text.clone(),
                     start_ms: line.start_ms,
-                    is_active: active_line == Some(index),
+                    // The timeline holds the last line through a gap; only a
+                    // line being sung counts as active here.
+                    is_active: active_line == Some(index)
+                        && line.start_ms <= effective_ms
+                        && effective_ms <= line.end_ms,
                 })
                 .collect::<Vec<_>>();
-            (track_label, lines)
+            // Without an active line (intro, instrumental, outro) the nearest
+            // upcoming line is the useful one, so Enter is never a line behind.
+            let nearest_start = timeline
+                .lines
+                .iter()
+                .find(|line| line.start_ms > effective_ms)
+                .map(|line| line.start_ms);
+            (track_label, lines, nearest_start)
         };
 
         if lines.is_empty() {
@@ -1007,11 +1021,15 @@ impl UiState {
         if !sync::fits_viewport(self.viewport_width, self.viewport_height) {
             return Err("Terminal too small for the sync list");
         }
+        let nearest = nearest_start
+            .and_then(|start| lines.iter().position(|line| line.start_ms >= start))
+            .unwrap_or_else(|| lines.len().saturating_sub(1));
         self.pause_status_bar_timer(Instant::now());
         self.modal = Some(UiModal::Sync(Box::new(sync::SyncPickerState::new(
             track_label,
             lines,
-            None,
+            Some(nearest),
+            self.viewport_height,
         ))));
         Ok(())
     }
@@ -1031,9 +1049,7 @@ impl UiState {
     }
 
     pub fn close_sync_picker(&mut self) {
-        if matches!(self.modal, Some(UiModal::Sync(_))) {
-            self.modal = None;
-        }
+        self.close_sync_picker_at(Instant::now());
     }
 
     pub fn close_sync_picker_at(&mut self, now: Instant) {
@@ -1591,6 +1607,62 @@ mod tests {
         assert_eq!(picker.lines.len(), 2);
         assert_eq!(picker.selected, 1);
         assert_eq!(picker.selected_line().unwrap().text, "second");
+    }
+
+    #[test]
+    fn sync_picker_keeps_duet_lines_and_starts_at_the_next_line_gap() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        let mut duet = lyric_line(0, 1_000, "first");
+        duet.role = LineRole::DuetSecondary;
+        state.set_lyrics(SyncedTrack {
+            lines: vec![
+                duet,
+                lyric_line(1_000, 2_000, "second"),
+                lyric_line(2_000, 3_000, "third"),
+            ],
+            ..track(SyncGranularity::Line)
+        });
+
+        state.open_sync_picker(5_000).unwrap();
+        let picker = state.sync_picker().unwrap();
+        assert_eq!(
+            picker
+                .lines
+                .iter()
+                .map(|line| line.text.as_str())
+                .collect::<Vec<_>>(),
+            ["first", "second", "third"]
+        );
+        assert_eq!(
+            picker.selected, 2,
+            "outside any line, preselect the last one"
+        );
+
+        state.close_sync_picker();
+        state.open_sync_picker(1_500).unwrap();
+        assert_eq!(state.sync_picker().unwrap().selected, 1);
+    }
+
+    #[test]
+    fn sync_picker_starts_from_the_next_line_during_an_instrumental_break() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        let mut instrumental = lyric_line(1_000, 3_000, "♪");
+        instrumental.role = LineRole::InstrumentalBreak;
+        state.set_lyrics(SyncedTrack {
+            lines: vec![
+                lyric_line(0, 1_000, "first"),
+                instrumental,
+                lyric_line(3_000, 4_000, "third"),
+            ],
+            ..track(SyncGranularity::Line)
+        });
+
+        state.open_sync_picker(2_000).unwrap();
+        let picker = state.sync_picker().unwrap();
+        assert_eq!(picker.lines.len(), 2);
+        assert_eq!(picker.selected_line().unwrap().text, "third");
     }
 
     #[test]
