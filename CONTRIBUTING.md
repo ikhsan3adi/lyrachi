@@ -38,7 +38,7 @@ cargo test --locked --release --all-features --test dod_verification
 
 ## Glyph data
 
-`assets/glyphs8.bin` holds the big-text glyphs that font8x8 does not cover. It is generated, never edited by hand: download the Fusion Pixel BDF release named in `tools/gen_glyphs.py`, then run `python3 tools/gen_glyphs.py --bdf <path>`. The script checks both the archive and BDF SHA-256 values and rewrites the file byte for byte.
+`assets/glyphs8.bin` holds the big-text glyphs that font8x8 does not cover. It is generated, never edited by hand: download the Fusion Pixel BDF release named in `tools/gen_glyphs.py`, then run `python3 tools/gen_glyphs.py --archive <zip>` (or `--bdf <path>` for an already extracted BDF). The script checks the BDF SHA-256, or the archive's when you pass the downloaded zip with `--archive`, and rewrites the file byte for byte.
 
 ## Code conventions
 

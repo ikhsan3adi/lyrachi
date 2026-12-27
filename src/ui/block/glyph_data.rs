@@ -48,6 +48,15 @@ mod tests {
     }
 
     #[test]
+    fn keeps_the_source_orientation_and_baseline() {
+        // Rows taken from the Fusion Pixel BDF: bit 0 is the leftmost pixel,
+        // and a 2-row glyph with y_offset 2 sits on the lower middle rows.
+        assert_eq!(bitmap('ł').unwrap(), [0, 3, 2, 6, 3, 2, 2, 0]);
+        assert_eq!(bitmap('ー').unwrap(), [0, 0, 0, 1, 126, 0, 0, 0]);
+        assert_eq!(bitmap('世').unwrap(), [0, 42, 42, 127, 42, 58, 2, 126]);
+    }
+
+    #[test]
     fn leaves_font8x8_and_unsupported_code_points_alone() {
         assert!(bitmap('A').is_none());
         assert!(bitmap('Ω').is_none());
