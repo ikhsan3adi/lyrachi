@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PARSER_VERSION: u16 = 2;
+pub const PARSER_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CanonicalTrackKey {
@@ -195,7 +195,7 @@ mod tests {
 
     #[test]
     fn parser_version_tracks_the_syllable_ir() {
-        assert_eq!(PARSER_VERSION, 2);
+        assert_eq!(PARSER_VERSION, 3);
     }
 
     #[test]

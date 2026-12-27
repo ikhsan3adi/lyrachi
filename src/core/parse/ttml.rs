@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use roxmltree::{Document, Node};
 
 use crate::core::model::{Annotation, AnnotationKind, LineRole, SyncedTrack};
@@ -41,6 +43,7 @@ pub fn parse_ttml(xml_str: &str, source: &str) -> Result<SyncedTrack, ProviderEr
     validate_depth(&document)?;
 
     let primary_agent = find_primary_agent(&document);
+    let head = head_annotations(&document);
     let mut parsed = ParsedTrack::default();
 
     for node in document.descendants().filter(|node| {
@@ -51,7 +54,7 @@ pub fn parse_ttml(xml_str: &str, source: &str) -> Result<SyncedTrack, ProviderEr
                 .skip(1)
                 .any(|ancestor| ancestor.tag_name().name() == "p")
     }) {
-        if let Some(line) = parse_line(node, primary_agent.as_deref())? {
+        if let Some(line) = parse_line(node, primary_agent.as_deref(), &head)? {
             parsed.lines.push(line);
         }
     }
@@ -112,9 +115,40 @@ fn find_primary_agent(document: &Document<'_>) -> Option<String> {
         })
 }
 
+/// Apple-style TTML keeps translations and romanizations in `<head>`, as
+/// `<text for="KEY">` entries pointing at the `<p>` with that key. Only the
+/// first language of each kind is read.
+fn head_annotations<'a>(document: &'a Document<'_>) -> HashMap<&'a str, Vec<Annotation>> {
+    let mut by_key: HashMap<&str, Vec<Annotation>> = HashMap::new();
+
+    for (tag, kind) in [
+        ("transliteration", AnnotationKind::Romanization),
+        ("translation", AnnotationKind::Translation),
+    ] {
+        let Some(block) = document
+            .descendants()
+            .find(|node| node.is_element() && node.tag_name().name() == tag)
+        else {
+            continue;
+        };
+
+        for entry in block
+            .children()
+            .filter(|node| node.is_element() && node.tag_name().name() == "text")
+        {
+            if let (Some(key), Some(text)) = (entry.attribute("for"), collect_text(entry)) {
+                push_annotation(by_key.entry(key).or_default(), kind, &text);
+            }
+        }
+    }
+
+    by_key
+}
+
 fn parse_line(
     node: Node<'_, '_>,
     primary_agent: Option<&str>,
+    head: &HashMap<&str, Vec<Annotation>>,
 ) -> Result<Option<ParsedLine>, ProviderError> {
     let Some(timing) = line_timing(node)? else {
         return Ok(None);
@@ -167,6 +201,23 @@ fn parse_line(
     let (text, words) = trim_line_with_words(main.text, main.words);
     if text.trim().is_empty() && words.is_empty() {
         return Ok(None);
+    }
+
+    // `lrc:key` on lrc.red, `itunes:key` in Apple's own files.
+    let key = node
+        .attributes()
+        .find(|attribute| attribute.name() == "key")
+        .map(|attribute| attribute.value());
+    if let Some(entries) = key.and_then(|key| head.get(key)) {
+        let whole_line = collect_text(node);
+        for entry in entries {
+            // Lines already in the target language are repeated verbatim.
+            let repeats_line = entry.text == text || Some(&entry.text) == whole_line.as_ref();
+            let has_inline = annotations.iter().any(|a| a.kind == entry.kind);
+            if !repeats_line && !has_inline {
+                annotations.push(entry.clone());
+            }
+        }
     }
 
     Ok(Some(ParsedLine {
@@ -619,6 +670,41 @@ mod tests {
             assert!(pair[0].start_ms < pair[1].start_ms);
             assert!(pair[0].end_ms < pair[1].start_ms);
         }
+    }
+
+    #[test]
+    fn reads_translations_and_romanizations_from_the_head() {
+        let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
+            xmlns:lrc="http://lrc.red/lyric-ttml-internal" xmlns:itunes="http://music.apple.com/lyric-ttml-internal">
+          <head><metadata><sourceMetadata xmlns="http://lrc.red/lyric-ttml-internal">
+            <translations>
+              <translation xml:lang="en-US"><text for="L2">la la</text><text for="L1">blue sky <span xmlns="http://www.w3.org/ns/ttml" ttm:role="x-bg">(sky)</span></text></translation>
+              <translation xml:lang="id"><text for="L1">langit biru</text></translation>
+            </translations>
+            <transliterations>
+              <transliteration xml:lang="ja-Latn"><text for="L1"><span xmlns="http://www.w3.org/ns/ttml" begin="1.0" end="1.5">ao</span> <span xmlns="http://www.w3.org/ns/ttml" begin="1.5" end="2.0">zora</span></text></transliteration>
+            </transliterations>
+          </sourceMetadata></metadata></head>
+          <body><div>
+            <p begin="1.0" end="2.0" lrc:key="L1">青空</p>
+            <p begin="3.0" end="4.0" itunes:key="L2">la la</p>
+          </div></body></tt>"#;
+
+        let track = parse_ttml(xml, "ttml").unwrap();
+        let annotations: Vec<_> = track.lines[0]
+            .annotations
+            .iter()
+            .map(|a| (a.kind, a.text.as_str()))
+            .collect();
+
+        assert_eq!(
+            annotations,
+            [
+                (AnnotationKind::Romanization, "ao zora"),
+                (AnnotationKind::Translation, "blue sky (sky)"),
+            ]
+        );
+        assert!(track.lines[1].annotations.is_empty(), "repeated line");
     }
 
     #[test]
