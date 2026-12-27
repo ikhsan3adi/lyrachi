@@ -12,9 +12,7 @@ const MUSIC_NOTE_BEAMED: [u8; 8] = [
     0b00111100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00110110, 0b00111111,
 ];
 
-const ELLIPSIS: [u8; 8] = [
-    0, 0, 0, 0, 0, 0, 0b00101010, 0b00101010,
-];
+const ELLIPSIS: [u8; 8] = [0, 0, 0, 0, 0, 0, 0b00101010, 0b00101010];
 
 pub fn source_bitmap(ch: char) -> Option<[u8; 8]> {
     match ch {
@@ -27,7 +25,8 @@ pub fn source_bitmap(ch: char) -> Option<[u8; 8]> {
         _ => BASIC_FONTS
             .get(ch)
             .or_else(|| LATIN_FONTS.get(ch))
-            .or_else(|| GREEK_FONTS.get(ch)),
+            .or_else(|| GREEK_FONTS.get(ch))
+            .or_else(|| super::glyph_data::bitmap(ch)),
     }
 }
 
@@ -63,13 +62,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_bitmap_covers_latin_greek_and_notes() {
+    fn source_bitmap_covers_latin_greek_notes_and_cjk() {
         assert!(source_bitmap('A').is_some());
         assert!(source_bitmap('ß').is_some());
         assert!(source_bitmap('Ω').is_some());
         assert!(source_bitmap('♪').is_some());
+        assert!(source_bitmap('あ').is_some());
         assert!(source_bitmap('♫').is_some());
-        assert!(source_bitmap('世').is_none());
+        assert!(source_bitmap('世').is_some());
+        assert!(source_bitmap('ก').is_none());
         assert!(source_bitmap('👩').is_none());
     }
 

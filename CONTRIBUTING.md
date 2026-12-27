@@ -36,6 +36,10 @@ cargo test --locked --release --all-features --test dod_verification
 - `tests/dod_verification.rs` encodes release behaviors. Do not weaken or delete those tests.
 - UI snapshots render fixed 80x24 and 120x40 terminals. If your change moves pixels, run `INSTA_UPDATE=always cargo test --test ui_snapshots`, then read the `.snap` diff before committing it.
 
+## Glyph data
+
+`assets/glyphs8.bin` holds the big-text glyphs that font8x8 does not cover. It is generated, never edited by hand: download the Fusion Pixel BDF release named in `tools/gen_glyphs.py`, then run `python3 tools/gen_glyphs.py --bdf <path>`. The script checks both the archive and BDF SHA-256 values and rewrites the file byte for byte.
+
 ## Code conventions
 
 - `src/lib.rs` has `#![deny(unsafe_code)]`. The one exception is the WinRT MTA init in `src/media/smtc/com.rs`. Do not introduce unsafe anywhere else.

@@ -93,6 +93,7 @@ with other tools.\
 assets = [
   ["target/release/lyrachi", "usr/bin/", "0755"],
   ["README.md", "usr/share/doc/lyrachi/", "644"],
+  ["assets/licenses/*", "usr/share/doc/lyrachi/licenses/", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -101,6 +102,11 @@ assets = [
   { source = "target/release/lyrachi", dest = "/usr/bin/lyrachi", mode = "755" },
   { source = "README.md", dest = "/usr/share/doc/lyrachi/README.md", mode = "644", doc = true },
   { source = "LICENSE", dest = "/usr/share/licenses/lyrachi/LICENSE", mode = "644", doc = true },
+  { source = "assets/licenses/fusion-pixel/OFL.txt", dest = "/usr/share/licenses/lyrachi/assets/licenses/fusion-pixel/OFL.txt", mode = "644", doc = true },
+  { source = "assets/licenses/misaki/misaki.txt", dest = "/usr/share/licenses/lyrachi/assets/licenses/misaki/misaki.txt", mode = "644", doc = true },
+  { source = "assets/licenses/galmuri/LICENSE.txt", dest = "/usr/share/licenses/lyrachi/assets/licenses/galmuri/LICENSE.txt", mode = "644", doc = true },
+  { source = "assets/licenses/miseki-bitmap/LICENSE.txt", dest = "/usr/share/licenses/lyrachi/assets/licenses/miseki-bitmap/LICENSE.txt", mode = "644", doc = true },
+  { source = "assets/licenses/boutique-bitmap-7x7/OFL.txt", dest = "/usr/share/licenses/lyrachi/assets/licenses/boutique-bitmap-7x7/OFL.txt", mode = "644", doc = true },
 ]
 
 [profile.dev]

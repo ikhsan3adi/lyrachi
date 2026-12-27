@@ -8,8 +8,9 @@
 # The target defaults to the host triple, the format to tar.gz (zip on Windows
 # targets), the output directory to the current directory, and the tag to the
 # latest one reachable from HEAD. The archive contains the release binary,
-# README.md, and LICENSE, which is the layout packaging/aur/lyrachi-bin
-# expects. Assets ship the default and experimental providers.
+# README.md, LICENSE, and Third-Party-Licenses (the bundled bitmap font
+# notices), which is the layout packaging/aur/lyrachi-bin expects. Assets ship
+# the default and experimental providers.
 set -euo pipefail
 
 usage() {
@@ -71,17 +72,18 @@ cargo build --release --locked --features experimental-providers --target "$TARG
 cp "target/${TARGET}/release/${BIN}" "$STAGE/${BIN}"
 chmod 0755 "$STAGE/${BIN}"
 cp README.md LICENSE "$STAGE/"
+cp -r assets/licenses "$STAGE/Third-Party-Licenses"
 
 case "$FORMAT" in
   tar.gz)
-    tar -C "$STAGE" -czf "${OUT}/${NAME}.tar.gz" "$BIN" README.md LICENSE
+    tar -C "$STAGE" -czf "${OUT}/${NAME}.tar.gz" "$BIN" README.md LICENSE Third-Party-Licenses
     ARCHIVE="${OUT}/${NAME}.tar.gz"
     ;;
   zip)
     if command -v zip >/dev/null 2>&1; then
-      (cd "$STAGE" && zip -qr "${OUT}/${NAME}.zip" "$BIN" README.md LICENSE)
+      (cd "$STAGE" && zip -qr "${OUT}/${NAME}.zip" "$BIN" README.md LICENSE Third-Party-Licenses)
     elif command -v 7z >/dev/null 2>&1; then
-      (cd "$STAGE" && 7z a -tzip "${OUT}/${NAME}.zip" "$BIN" README.md LICENSE >/dev/null)
+      (cd "$STAGE" && 7z a -tzip "${OUT}/${NAME}.zip" "$BIN" README.md LICENSE Third-Party-Licenses >/dev/null)
     else
       echo "error: neither zip nor 7z is available for format '$FORMAT'" >&2
       exit 1

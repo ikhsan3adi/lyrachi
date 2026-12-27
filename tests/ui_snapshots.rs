@@ -869,7 +869,7 @@ fn block_context_uses_one_font_when_one_line_falls_back() {
         lines: vec![
             line(0, 1_000, "Before context", Vec::new(), Vec::new()),
             line(1_000, 3_000, "Active line", Vec::new(), Vec::new()),
-            line(3_000, 5_000, "你好世界", Vec::new(), Vec::new()),
+            line(3_000, 5_000, "สวัสดีครับ", Vec::new(), Vec::new()),
         ],
     });
 
@@ -878,7 +878,7 @@ fn block_context_uses_one_font_when_one_line_falls_back() {
         find_text(&buffer, "Before context").is_some(),
         "all context lines must use plain text when one cannot render as block"
     );
-    assert!(find_text(&buffer, "你").is_some());
+    assert!(find_text(&buffer, "ส").is_some());
     assert!(
         find_text(&buffer, "Active line").is_none(),
         "the active line should keep block typography"

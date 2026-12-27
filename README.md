@@ -216,6 +216,7 @@ A spectrum visualizer and beat-synced animation are planned further out.
 - The QRC singer-prefix rules follow the behavior of the braccato parsers (`@braccato/parsers`).
 - The lrc.red provider uses the public [lrc.red](https://lrc.red) API. lrc.red asks apps that use it to credit the service and link back to it.
 - Built with ratatui, crossterm, tachyonfx, zbus, the `windows` crate, rusqlite, notify, toml_edit, glam, and font8x8, among the dependencies listed in [Cargo.toml](Cargo.toml).
+- Big-text glyphs beyond font8x8 come from [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel) by TakWolf (OFL-1.1), which builds on Misaki, Galmuri, MisekiBitmap and BoutiqueBitmap7x7. Their licenses ship in `assets/licenses/`.
 
 ## License
 

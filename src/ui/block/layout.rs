@@ -767,11 +767,21 @@ mod tests {
 
     #[test]
     fn uses_plain_for_majority_unsupported_text_without_losing_content() {
-        let text = "你好，世界。こんにちは";
+        let text = "สวัสดีครับ ยินดีต้อนรับ";
         let layout = BlockLayout::new(text, 20, 24, 2);
         assert_eq!(layout.font_size, BlockFontSize::Plain);
         assert_valid(&layout, text, 20, 24);
-        assert!(rendered(&layout).contains('你'));
+        assert!(rendered(&layout).contains('ส'));
+    }
+
+    #[test]
+    fn lays_out_cjk_and_korean_in_block_size() {
+        for text in ["日本語の歌詞", "안녕하세요", "你好世界"] {
+            let layout = BlockLayout::new(text, 120, 24, 2);
+            assert_eq!(layout.font_size, BlockFontSize::Block, "{text}");
+            assert_eq!(layout.unsupported_clusters, 0, "{text}");
+            assert_valid(&layout, text, 120, 24);
+        }
     }
 
     #[test]

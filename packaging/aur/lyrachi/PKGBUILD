@@ -35,4 +35,7 @@ package() {
   install -Dm0755 -t "$pkgdir/usr/bin/" target/release/lyrachi
   install -Dm0644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  for notice in assets/licenses/*/*; do
+    install -Dm0644 "$notice" "$pkgdir/usr/share/licenses/$pkgname/$notice"
+  done
 }

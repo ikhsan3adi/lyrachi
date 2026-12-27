@@ -697,15 +697,19 @@ mod tests {
 
     #[test]
     fn glyphs_merge_zero_width_graphemes_and_use_block_bitmaps() {
-        let glyphs = glyphs("e\u{301}ab漢");
-        assert_eq!(glyphs.len(), 4);
+        let glyphs = glyphs("e\u{301}ab漢ก");
+        assert_eq!(glyphs.len(), 5);
         assert_eq!(glyphs[0].text, "e\u{301}");
         assert_eq!(glyphs[0].byte_range, (0, 3));
         assert_eq!(glyphs[0].display_width, glyphs[0].bitmap.width);
         assert_eq!(glyphs[0].bitmap.rows.len(), 4);
         assert_eq!(glyphs[1].text, "a");
         assert_eq!(glyphs[3].text, "漢");
-        assert_eq!(glyphs[3].bitmap, placeholder_bitmap(BlockFontSize::Block));
+        assert_eq!(
+            glyphs[3].bitmap,
+            glyph_bitmap_for_cluster("漢", BlockFontSize::Block).unwrap()
+        );
+        assert_eq!(glyphs[4].bitmap, placeholder_bitmap(BlockFontSize::Block));
     }
 
     #[test]
