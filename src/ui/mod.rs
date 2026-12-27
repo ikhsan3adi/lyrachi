@@ -8,6 +8,7 @@ pub mod menu;
 pub(crate) mod normal;
 pub mod render;
 pub mod status_bar;
+pub mod sync;
 pub mod word_style;
 
 pub use menu::{
@@ -148,6 +149,7 @@ pub enum LyricsView {
 pub enum UiModal {
     Help,
     ContextMenu(Box<menu::ContextMenuState>),
+    Sync(Box<sync::SyncPickerState>),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -202,6 +204,8 @@ pub struct UiState {
     pub viewport_width: u16,
     pub viewport_height: u16,
     pub timeline_options_hash: u64,
+    pub last_effective_ms: u64,
+    pub last_raw_ms: u64,
     timeline_context: TimelineContext,
 }
 
@@ -257,6 +261,8 @@ impl UiState {
             viewport_width: 80,
             viewport_height: 24,
             timeline_options_hash: TimelineContext::default().options_hash(),
+            last_effective_ms: 0,
+            last_raw_ms: 0,
             timeline_context: TimelineContext::default(),
         }
     }
@@ -271,7 +277,7 @@ impl UiState {
                 self.modal = None;
                 self.resume_status_bar_timer(now);
             }
-            Some(UiModal::ContextMenu(_)) | None => {
+            Some(UiModal::ContextMenu(_)) | Some(UiModal::Sync(_)) | None => {
                 self.pause_status_bar_timer(now);
                 self.help_scroll = 0;
                 self.modal = Some(UiModal::Help);
@@ -444,6 +450,9 @@ impl UiState {
         match &self.modal {
             Some(UiModal::Help) => self.help_fits_viewport(),
             Some(UiModal::ContextMenu(_)) => self.context_menu_fits_viewport(),
+            Some(UiModal::Sync(_)) => {
+                sync::fits_viewport(self.viewport_width, self.viewport_height)
+            }
             None => true,
         }
     }
@@ -479,6 +488,11 @@ impl UiState {
             self.recompile();
         }
         self.viewport_height = height;
+        if matches!(self.modal, Some(UiModal::Sync(_)))
+            && !sync::fits_viewport(self.viewport_width, self.viewport_height)
+        {
+            self.close_sync_picker();
+        }
         self.clamp_scroll();
     }
 
@@ -871,6 +885,7 @@ impl UiState {
         self.pinned_source_label = None;
         self.pinned_style = None;
         self.close_context_menu();
+        self.close_sync_picker();
         self.scroll = 0;
     }
 
@@ -887,6 +902,7 @@ impl UiState {
         self.pinned_source_label = None;
         self.pinned_style = None;
         self.close_context_menu();
+        self.close_sync_picker();
         self.scroll = 0;
     }
 
@@ -899,10 +915,12 @@ impl UiState {
         self.pinned_source_label = None;
         self.pinned_style = None;
         self.close_context_menu();
+        self.close_sync_picker();
         self.scroll = 0;
     }
 
     pub fn set_lyrics(&mut self, track: SyncedTrack) {
+        self.close_sync_picker();
         if self.user_offset_ms == 0 && track.user_offset_ms != 0 {
             self.user_offset_ms = track.user_offset_ms;
         }
@@ -932,11 +950,93 @@ impl UiState {
     pub fn set_not_found(&mut self) {
         self.lyric_markers = (false, false);
         self.lyrics = LyricsView::NotFound;
+        self.close_sync_picker();
     }
 
     pub fn set_error(&mut self, message: String) {
         self.lyric_markers = (false, false);
         self.lyrics = LyricsView::Error(message);
+    }
+
+    pub fn open_sync_picker(&mut self, effective_ms: u64) -> Result<(), &'static str> {
+        let (track_label, lines) = {
+            let LyricsView::Loaded { track, timeline } = &self.lyrics else {
+                return Err("No lyrics to sync");
+            };
+            if track.granularity == SyncGranularity::Unsynced {
+                return Err("Timed lines are required for tap-to-sync");
+            }
+            let active_line = timeline.evaluate(effective_ms).active_line_idx;
+            let track_label = self
+                .track
+                .as_ref()
+                .map(|meta| {
+                    if meta.artist.is_empty() {
+                        meta.title.clone()
+                    } else {
+                        format!("{} - {}", meta.artist, meta.title)
+                    }
+                })
+                .unwrap_or_else(|| track.source_provider.clone());
+            let lines = track
+                .lines
+                .iter()
+                .zip(timeline.lines.iter())
+                .enumerate()
+                .filter(|(_, (line, compiled))| {
+                    line.role != LineRole::BackgroundVocal
+                        && compiled.role == LineRole::Primary
+                        && !line.text.trim().is_empty()
+                })
+                .map(|(index, (line, _))| sync::SyncLine {
+                    text: line.text.clone(),
+                    start_ms: line.start_ms,
+                    is_active: active_line == Some(index),
+                })
+                .collect::<Vec<_>>();
+            (track_label, lines)
+        };
+
+        if lines.is_empty() {
+            return Err("No timed lines to sync");
+        }
+        if !sync::fits_viewport(self.viewport_width, self.viewport_height) {
+            return Err("Terminal too small for the sync list");
+        }
+        self.pause_status_bar_timer(Instant::now());
+        self.modal = Some(UiModal::Sync(Box::new(sync::SyncPickerState::new(
+            track_label,
+            lines,
+            None,
+        ))));
+        Ok(())
+    }
+
+    pub fn sync_picker_mut(&mut self) -> Option<&mut sync::SyncPickerState> {
+        match &mut self.modal {
+            Some(UiModal::Sync(picker)) => Some(picker),
+            _ => None,
+        }
+    }
+
+    pub fn sync_picker(&self) -> Option<&sync::SyncPickerState> {
+        match &self.modal {
+            Some(UiModal::Sync(picker)) => Some(picker),
+            _ => None,
+        }
+    }
+
+    pub fn close_sync_picker(&mut self) {
+        if matches!(self.modal, Some(UiModal::Sync(_))) {
+            self.modal = None;
+        }
+    }
+
+    pub fn close_sync_picker_at(&mut self, now: Instant) {
+        if matches!(self.modal, Some(UiModal::Sync(_))) {
+            self.modal = None;
+            self.resume_status_bar_timer(now);
+        }
     }
 
     pub fn adjust_offset(&mut self, delta_ms: i64) {
@@ -1383,6 +1483,74 @@ mod tests {
         assert_eq!(state.banner_message(), Some("Could not save preferences"));
         state.expire_banner(now + BANNER_DURATION);
         assert_eq!(state.banner_message(), None);
+    }
+
+    fn lyric_line(start_ms: u64, end_ms: u64, text: &str) -> LyricLine {
+        LyricLine {
+            start_ms,
+            end_ms,
+            role: LineRole::Primary,
+            text: text.to_string(),
+            words: Vec::new(),
+            annotations: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn sync_picker_lists_primary_timed_lines_and_preselects_the_active_one() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.set_lyrics(SyncedTrack {
+            lines: vec![
+                lyric_line(0, 1_000, "first"),
+                lyric_line(1_000, 3_000, "second"),
+                lyric_line(3_000, 5_000, "  "),
+            ],
+            ..track(SyncGranularity::Line)
+        });
+
+        state.open_sync_picker(1_500).unwrap();
+        let picker = state.sync_picker().unwrap();
+        assert_eq!(picker.lines.len(), 2);
+        assert_eq!(picker.selected, 1);
+        assert_eq!(picker.selected_line().unwrap().text, "second");
+    }
+
+    #[test]
+    fn sync_picker_refuses_unsynced_lyrics_and_small_terminals() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.set_lyrics(track(SyncGranularity::Unsynced));
+        assert!(state.open_sync_picker(0).is_err());
+        assert!(!state.is_modal_open());
+
+        state.set_lyrics(SyncedTrack {
+            lines: vec![lyric_line(0, 1_000, "first")],
+            ..track(SyncGranularity::Line)
+        });
+        state.resize(40, 6);
+        assert!(state.open_sync_picker(0).is_err());
+    }
+
+    #[test]
+    fn track_changes_and_resize_close_the_sync_picker() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.set_lyrics(SyncedTrack {
+            lines: vec![lyric_line(0, 1_000, "first")],
+            ..track(SyncGranularity::Line)
+        });
+        state.open_sync_picker(0).unwrap();
+        state.resize(40, 6);
+        assert!(!state.is_modal_open());
+
+        state.resize(120, 40);
+        state.open_sync_picker(0).unwrap();
+        state.set_lyrics(SyncedTrack {
+            lines: vec![lyric_line(0, 1_000, "other")],
+            ..track(SyncGranularity::Line)
+        });
+        assert!(!state.is_modal_open());
     }
 
     #[test]

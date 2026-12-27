@@ -39,6 +39,23 @@ impl EffectiveOffsets {
     }
 }
 
+/// Track offset that lands `line_start_ms` on the current lyric clock.
+///
+/// This is [`EffectiveOffsets::apply`] solved for the user component:
+/// `raw + intrinsic - global - player - user == line_start`. Player position
+/// corrections are subtracted too because a tap is taken against the position
+/// the player reports, before any offset has been applied to it.
+pub fn offset_for_line(raw_ms: u64, offsets: EffectiveOffsets, line_start_ms: u64) -> i64 {
+    let raw_ms = i64::try_from(raw_ms).unwrap_or(i64::MAX);
+    let line_start_ms = i64::try_from(line_start_ms).unwrap_or(i64::MAX);
+    raw_ms
+        .saturating_add(offsets.intrinsic_ms)
+        .saturating_sub(offsets.global_ms)
+        .saturating_sub(offsets.player_ms)
+        .saturating_sub(line_start_ms)
+        .clamp(crate::offsets::MIN_OFFSET_MS, crate::offsets::MAX_OFFSET_MS)
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClockState {
     Stopped,
@@ -570,6 +587,47 @@ mod tests {
                 }
             ),
             0
+        );
+    }
+
+    #[test]
+    fn tapped_offset_lands_the_line_start_on_the_lyric_clock() {
+        let base = Instant::now();
+        let clock = playing_clock(base, 0);
+
+        let offsets = EffectiveOffsets {
+            intrinsic_ms: 300,
+            global_ms: 50,
+            player_ms: 20,
+            user_ms: 900,
+            lookahead_ms: 80,
+        };
+        let line_start_ms = 12_000;
+        let raw_ms = 11_654;
+
+        let tapped = offset_for_line(raw_ms, offsets, line_start_ms);
+        assert_eq!(tapped, 11_654 + 300 - 50 - 20 - 12_000);
+
+        let applied = EffectiveOffsets {
+            user_ms: tapped,
+            ..offsets
+        };
+        assert_eq!(
+            clock.effective_lyric_ms(at(base, raw_ms), applied),
+            line_start_ms + 80
+        );
+    }
+
+    #[test]
+    fn tapped_offset_stays_inside_the_offset_limits() {
+        let offsets = EffectiveOffsets::default();
+        assert_eq!(
+            offset_for_line(200_000, offsets, 0),
+            crate::offsets::MAX_OFFSET_MS
+        );
+        assert_eq!(
+            offset_for_line(0, offsets, 200_000),
+            crate::offsets::MIN_OFFSET_MS
         );
     }
 

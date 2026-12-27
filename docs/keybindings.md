@@ -18,6 +18,7 @@ Press `?` inside the TUI to see this list rendered live.
 | `m`            | Cycle display mode: normal, block, kinetic, cylinder, canvas3d |
 | `w`            | Toggle word-level highlighting                                 |
 | `S`            | Cycle style presets                                            |
+| `o`            | Open the tap-to-sync line list                                 |
 | `[`            | Shift timing -100 ms                                           |
 | `]`            | Shift timing +100 ms                                           |
 | `\`            | Reset the timing offset                                        |
@@ -38,6 +39,24 @@ Stage keys only have an effect in the modes they tune: speed applies to
 cylinder and canvas3d; tilt, spawn height, and zoom apply to canvas3d only.
 The help overlay groups them the same way and dims sections that do not apply
 to the active mode.
+
+## Tap-to-sync list
+
+Opened with `o` while a track with timed lyrics is playing. The active line is
+preselected. Press `Enter` the moment the selected line is sung: Lyrachi stores
+a per-track offset so that line lands on time, then keeps the lookahead. With
+the list open, global keys stay disabled, and a track change or a terminal
+resize below the minimum closes it.
+
+| Key           | Action                            |
+| ------------- | --------------------------------- |
+| `Up` / `Down` | Move the selection                |
+| `Enter`       | Sync the selected line            |
+| `Esc`         | Close the list without changes    |
+| `Ctrl+C`      | Quit                              |
+
+The new offset replaces the track offset, so `\` still resets it and `[` `]`
+fine-tune it by 100 ms.
 
 ## Context menu
 

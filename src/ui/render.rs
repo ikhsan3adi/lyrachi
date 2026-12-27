@@ -12,6 +12,7 @@ use super::{
     menu,
     normal::{NormalRenderer, render_unsynced},
     status_bar::{banner_line, render as render_status_bar},
+    sync,
 };
 use crate::compiler::timeline::{CompiledLine, CompiledTimeline, WaitingGap};
 use crate::core::model::{LineRole, SyncedTrack};
@@ -151,6 +152,7 @@ fn render_internal(
             &state.style,
             state.terminal_unicode,
         ),
+        Some(UiModal::Sync(picker)) => sync::render(frame, area, picker, &state.style),
         None => {}
     }
     stage_area

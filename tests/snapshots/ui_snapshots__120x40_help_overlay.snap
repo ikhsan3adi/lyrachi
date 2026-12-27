@@ -9,6 +9,7 @@ expression: "render_state(state, width, height, effective_ms)"
                     │                                                                              │
                     │  ?           Toggle help overlay                                             │
                     │  r           Refetch lyrics                                                  │
+                    │  o           Tap-to-sync line picker                                         │
                     │  f           Toggle fullscreen                                               │
                     │  t           Toggle title bar                                                │
                     │  s           Toggle status bar                                               │
@@ -38,7 +39,6 @@ expression: "render_state(state, width, height, effective_ms)"
                     │  >           Text zoom +10%                                                  │
                     │                                                                              │
                     ╰─────────────────────────────────────────────────────────────── ? / Esc close ╯
-
 
 
 playing limusic · 00:09/04:27 · normal/default · lrclib/word 97% · tr · word-hl on · -300 ms                      ? help

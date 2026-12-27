@@ -853,6 +853,49 @@ fn block_mode_word_highlight_off_styles_the_whole_active_line() {
     assert!(cell.modifier.contains(Modifier::BOLD));
 }
 
+fn sync_picker_state() -> UiState {
+    let mut state = block_word_sync();
+    state.set_lyrics(SyncedTrack {
+        source_provider: "lrclib".to_string(),
+        source_track_id: Some("sync-picker".to_string()),
+        parser_version: 2,
+        is_instrumental: false,
+        granularity: SyncGranularity::Line,
+        intrinsic_offset_ms: 0,
+        user_offset_ms: 0,
+        match_confidence: 1.0,
+        lines: (0..24)
+            .map(|index| {
+                line(
+                    index * 1_000,
+                    index * 1_000 + 1_000,
+                    &format!("Line number {index}"),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            })
+            .collect(),
+    });
+    state.open_sync_picker(9_500).unwrap();
+    state
+}
+
+#[test]
+fn sync_picker_80x24() {
+    snapshot(&mut sync_picker_state(), 80, 24, 9_500, "80x24_sync_picker");
+}
+
+#[test]
+fn sync_picker_120x40() {
+    snapshot(
+        &mut sync_picker_state(),
+        120,
+        40,
+        9_500,
+        "120x40_sync_picker",
+    );
+}
+
 #[test]
 fn block_context_uses_one_font_when_one_line_falls_back() {
     let mut state = base_state();

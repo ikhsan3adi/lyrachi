@@ -13,7 +13,7 @@ use tracing::{debug, debug_span, warn};
 use crate::{
     cache::CacheHandle,
     config::RuntimeConfig,
-    core::clock::{ClockState, EffectiveOffsets, PlaybackClock, PlaybackStatus},
+    core::clock::{ClockState, EffectiveOffsets, PlaybackClock, PlaybackStatus, offset_for_line},
     core::model::CanonicalTrackKey,
     media::{MediaAvailability, MediaEvent, TrackMeta, backend, player_short_name},
     offsets::{DebouncedOffsetWriter, OffsetStore},
@@ -169,30 +169,35 @@ struct InputOutcome {
     quit: bool,
     refetch: Option<TrackPlan>,
     menu: Option<MenuCommand>,
+    offset_ms: Option<i64>,
 }
 
 impl InputOutcome {
     fn quit() -> Self {
         Self {
             quit: true,
-            refetch: None,
-            menu: None,
+            ..Self::default()
         }
     }
 
     fn refetch(plan: TrackPlan) -> Self {
         Self {
-            quit: false,
             refetch: Some(plan),
-            menu: None,
+            ..Self::default()
         }
     }
 
     fn menu(command: MenuCommand) -> Self {
         Self {
-            quit: false,
-            refetch: None,
             menu: Some(command),
+            ..Self::default()
+        }
+    }
+
+    fn offset(offset_ms: i64) -> Self {
+        Self {
+            offset_ms: Some(offset_ms),
+            ..Self::default()
         }
     }
 }
@@ -360,6 +365,10 @@ pub async fn run(
                             &app_tx,
                             resolution,
                         );
+                    }
+                    if let Some(offset_ms) = outcome.offset_ms {
+                        state.user_offset_ms = offset_ms;
+                        record_offset(&state, &mut coordinator, &mut offsets);
                     }
                 }
                 Some(event) = media_rx.recv() => {
@@ -688,6 +697,8 @@ fn draw_frame_internal<B: ratatui::backend::Backend>(
         }
         state.resize(area.width, area.height);
         let effective_ms = clock.effective_lyric_ms(now, effective_offsets(state));
+        state.last_effective_ms = effective_ms;
+        state.last_raw_ms = clock.raw_position_at(now);
         match effects {
             Some(effects) => {
                 render::render_with_cache_and_effects(
@@ -1423,6 +1434,7 @@ fn handle_input_with_runtime(
                 KeyScope::ContextMenu
             }
         },
+        Some(UiModal::Sync(_)) => KeyScope::SyncPicker,
         None => KeyScope::Global,
     };
 
@@ -1636,6 +1648,26 @@ fn handle_input_with_runtime(
             InputOutcome::default()
         }
         KeyAction::MenuSelect => handle_menu_select(state, runtime, coordinator, now),
+        KeyAction::OpenSyncPicker => match state.open_sync_picker(state.last_effective_ms) {
+            Ok(()) => InputOutcome::default(),
+            Err(reason) => {
+                state.show_banner_as(reason, BannerSeverity::Warning, now);
+                InputOutcome::default()
+            }
+        },
+        KeyAction::SyncPickerUp => {
+            if let Some(picker) = state.sync_picker_mut() {
+                picker.select_previous();
+            }
+            InputOutcome::default()
+        }
+        KeyAction::SyncPickerDown => {
+            if let Some(picker) = state.sync_picker_mut() {
+                picker.select_next();
+            }
+            InputOutcome::default()
+        }
+        KeyAction::SyncPickerConfirm => handle_sync_picker_confirm(state, now),
         KeyAction::SearchSwitchField | KeyAction::SearchBackspace | KeyAction::SearchSubmit => {
             InputOutcome::default()
         }
@@ -1827,6 +1859,29 @@ fn handle_menu_select(
             })
         }
     }
+}
+
+fn handle_sync_picker_confirm(state: &mut UiState, now: Instant) -> InputOutcome {
+    if state.playback != PlaybackStatus::Playing {
+        state.show_banner_as(
+            "Tap-to-sync needs playback running",
+            BannerSeverity::Warning,
+            now,
+        );
+        return InputOutcome::default();
+    }
+    let Some(start_ms) = state
+        .sync_picker()
+        .and_then(|picker| picker.selected_line().map(|line| line.start_ms))
+    else {
+        state.close_sync_picker();
+        return InputOutcome::default();
+    };
+
+    let offset_ms = offset_for_line(state.last_raw_ms, effective_offsets(state), start_ms);
+    state.close_sync_picker_at(now);
+    state.show_banner(format!("offset {offset_ms:+} ms"), now);
+    InputOutcome::offset(offset_ms)
 }
 
 fn apply_menu_command(
@@ -2648,6 +2703,146 @@ mod tests {
         );
         assert_eq!(coordinator.cache().len(), 1);
         assert!(!cancel.is_cancelled());
+    }
+
+    #[test]
+    fn sync_picker_key_confirms_the_selected_line_as_the_track_offset() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.playback = PlaybackStatus::Playing;
+        state.last_raw_ms = 1_250;
+        state.last_effective_ms = 2_500;
+        state.global_offset_ms = 100;
+        state.lookahead_ms = 80;
+        state.set_lyrics(SyncedTrack {
+            lines: vec![
+                LyricLine {
+                    start_ms: 1_000,
+                    end_ms: 2_000,
+                    role: LineRole::Primary,
+                    text: "first".to_string(),
+                    words: Vec::new(),
+                    annotations: Vec::new(),
+                },
+                LyricLine {
+                    start_ms: 2_000,
+                    end_ms: 3_000,
+                    role: LineRole::Primary,
+                    text: "second".to_string(),
+                    words: Vec::new(),
+                    annotations: Vec::new(),
+                },
+            ],
+            ..track()
+        });
+        let mut coordinator = ResolveCoordinator::new();
+        let mut offsets = DebouncedOffsetWriter::new(OffsetStore::in_memory());
+        let press = |code: KeyCode| {
+            Event::Key(KeyEvent {
+                code,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            })
+        };
+
+        let opened = handle_input(
+            &mut state,
+            &mut coordinator,
+            &mut offsets,
+            None,
+            Instant::now(),
+            press(KeyCode::Char('o')),
+        );
+        assert!(opened.offset_ms.is_none());
+        assert!(state.sync_picker().is_some());
+
+        let confirmed = handle_input(
+            &mut state,
+            &mut coordinator,
+            &mut offsets,
+            None,
+            Instant::now(),
+            press(KeyCode::Enter),
+        );
+        assert_eq!(confirmed.offset_ms, Some(1_250 - 100 - 2_000));
+        assert!(state.sync_picker().is_none());
+    }
+
+    #[test]
+    fn sync_picker_enter_while_paused_changes_nothing() {
+        use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.playback = PlaybackStatus::Paused;
+        state.set_lyrics(SyncedTrack {
+            lines: vec![LyricLine {
+                start_ms: 0,
+                end_ms: 1_000,
+                role: LineRole::Primary,
+                text: "first".to_string(),
+                words: Vec::new(),
+                annotations: Vec::new(),
+            }],
+            ..track()
+        });
+        let mut coordinator = ResolveCoordinator::new();
+        let mut offsets = DebouncedOffsetWriter::new(OffsetStore::in_memory());
+        let press = |code: KeyCode| {
+            Event::Key(KeyEvent {
+                code,
+                modifiers: KeyModifiers::NONE,
+                kind: KeyEventKind::Press,
+                state: KeyEventState::NONE,
+            })
+        };
+
+        handle_input(
+            &mut state,
+            &mut coordinator,
+            &mut offsets,
+            None,
+            Instant::now(),
+            press(KeyCode::Char('o')),
+        );
+        let confirmed = handle_input(
+            &mut state,
+            &mut coordinator,
+            &mut offsets,
+            None,
+            Instant::now(),
+            press(KeyCode::Enter),
+        );
+        assert!(confirmed.offset_ms.is_none());
+        assert_eq!(state.user_offset_ms, 0);
+        assert!(state.sync_picker().is_some());
+    }
+
+    #[test]
+    fn sync_picker_scope_blocks_global_hotkeys() {
+        assert_eq!(
+            resolve_key(
+                crate::app::keys::KeyScope::SyncPicker,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Char('m'),
+                    crossterm::event::KeyModifiers::NONE,
+                )
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_key(
+                crate::app::keys::KeyScope::SyncPicker,
+                crossterm::event::KeyEvent::new(
+                    crossterm::event::KeyCode::Enter,
+                    crossterm::event::KeyModifiers::NONE,
+                )
+            ),
+            Some(KeyAction::SyncPickerConfirm)
+        );
     }
 
     #[test]
