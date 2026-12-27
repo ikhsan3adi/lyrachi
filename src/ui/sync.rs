@@ -59,25 +59,25 @@ impl SyncPickerState {
             scroll: 0,
             viewport_height,
         };
-        state.clamp_scroll();
+        state.center_selection();
         state
     }
 
     pub fn set_viewport_height(&mut self, height: u16) {
         self.viewport_height = height;
-        self.clamp_scroll();
+        self.center_selection();
     }
 
     pub fn select_previous(&mut self) {
         self.selected = self.selected.saturating_sub(1);
-        self.clamp_scroll();
+        self.center_selection();
     }
 
     pub fn select_next(&mut self) {
         if self.selected + 1 < self.lines.len() {
             self.selected += 1;
         }
-        self.clamp_scroll();
+        self.center_selection();
     }
 
     pub fn selected_line(&self) -> Option<&SyncLine> {
@@ -100,15 +100,12 @@ impl SyncPickerState {
             .max(4)
     }
 
-    pub fn clamp_scroll(&mut self) {
+    /// Centers the selection, away from the ends of the list, so the lines
+    /// about to be sung are visible before they need to be tapped.
+    pub fn center_selection(&mut self) {
         let rows = self.visible_rows();
-        if self.selected < self.scroll {
-            self.scroll = self.selected;
-        } else if self.selected >= self.scroll + rows {
-            self.scroll = self.selected + 1 - rows;
-        }
         let max_scroll = self.lines.len().saturating_sub(rows);
-        self.scroll = self.scroll.min(max_scroll);
+        self.scroll = self.selected.saturating_sub(rows / 2).min(max_scroll);
     }
 }
 
@@ -308,6 +305,31 @@ mod tests {
                 picker.visible_rows()
             );
         }
+    }
+
+    #[test]
+    fn selection_stays_centered_away_from_the_list_ends() {
+        let lines = (0..40)
+            .map(|index| SyncLine {
+                text: format!("line {index}"),
+                start_ms: 0,
+                is_active: index == 20,
+            })
+            .collect();
+        let mut picker = SyncPickerState::new("Artist - Title".to_string(), lines, None, 24);
+        let half = picker.visible_rows() / 2;
+        assert_eq!(picker.selected - picker.scroll, half, "on open");
+
+        picker.select_next();
+        assert_eq!(picker.selected - picker.scroll, half, "moving down");
+        picker.select_previous();
+        picker.select_previous();
+        assert_eq!(picker.selected - picker.scroll, half, "moving up");
+
+        for _ in 0..40 {
+            picker.select_next();
+        }
+        assert_eq!(picker.scroll + picker.visible_rows(), 40, "at the end");
     }
 
     #[test]

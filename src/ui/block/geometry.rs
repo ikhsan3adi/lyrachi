@@ -12,7 +12,7 @@ const MUSIC_NOTE_BEAMED: [u8; 8] = [
     0b00111100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00110110, 0b00111111,
 ];
 
-const ELLIPSIS: [u8; 8] = [0, 0, 0, 0, 0, 0, 0b00101010, 0b00101010];
+const ELLIPSIS: [u8; 8] = [0, 0, 0, 0, 0, 0b00101010, 0b00101010, 0];
 
 pub fn source_bitmap(ch: char) -> Option<[u8; 8]> {
     match ch {
@@ -94,7 +94,8 @@ mod tests {
         ] {
             assert_eq!(source_bitmap(ch), source_bitmap(ascii), "{ch:?}");
         }
-        assert!(source_bitmap('…').is_some());
+        let ink_rows = |ch| source_bitmap(ch).unwrap().map(|row| row != 0);
+        assert_eq!(ink_rows('…'), ink_rows('.'), "ellipsis baseline");
     }
 
     #[test]
