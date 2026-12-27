@@ -236,7 +236,9 @@ fn collect_annotations(
             if rows.len() >= CYLINDER_MAX_ANNOTATIONS {
                 break;
             }
-            if annotation.kind == AnnotationKind::Background {
+            if annotation.kind == AnnotationKind::Background
+                || !state.annotation_filter.keeps(annotation.kind)
+            {
                 continue;
             }
             rows.push(AnnotationRow {
@@ -569,7 +571,7 @@ mod tests {
     use super::*;
     use crate::compiler::timeline::{CompiledTimeline, TimelineContext};
     use crate::core::clock::PlaybackStatus;
-    use crate::core::model::{Annotation, LyricLine, SyncGranularity};
+    use crate::core::model::{Annotation, AnnotationFilter, LyricLine, SyncGranularity};
     use crate::style::{StyleProfile, color::ColorCapability};
     use crate::ui::{DisplayMode, UiState};
 
@@ -697,15 +699,19 @@ mod tests {
 
     #[test]
     fn glyphs_merge_zero_width_graphemes_and_use_block_bitmaps() {
-        let glyphs = glyphs("e\u{301}ab漢");
-        assert_eq!(glyphs.len(), 4);
+        let glyphs = glyphs("e\u{301}ab漢ก");
+        assert_eq!(glyphs.len(), 5);
         assert_eq!(glyphs[0].text, "e\u{301}");
         assert_eq!(glyphs[0].byte_range, (0, 3));
         assert_eq!(glyphs[0].display_width, glyphs[0].bitmap.width);
         assert_eq!(glyphs[0].bitmap.rows.len(), 4);
         assert_eq!(glyphs[1].text, "a");
         assert_eq!(glyphs[3].text, "漢");
-        assert_eq!(glyphs[3].bitmap, placeholder_bitmap(BlockFontSize::Block));
+        assert_eq!(
+            glyphs[3].bitmap,
+            glyph_bitmap_for_cluster("漢", BlockFontSize::Block).unwrap()
+        );
+        assert_eq!(glyphs[4].bitmap, placeholder_bitmap(BlockFontSize::Block));
     }
 
     #[test]
@@ -1225,6 +1231,44 @@ mod tests {
         assert_eq!(rows.len(), CYLINDER_MAX_ANNOTATIONS);
         assert_eq!(rows[0].text, "one");
         assert_eq!(rows[1].text, "two");
+    }
+
+    #[test]
+    fn annotation_filter_drops_the_matching_kind() {
+        let mut line = lyric_line(0, 4_000, "main");
+        line.annotations = vec![
+            Annotation {
+                kind: crate::core::model::AnnotationKind::Translation,
+                text: "translated".to_string(),
+            },
+            Annotation {
+                kind: crate::core::model::AnnotationKind::Romanization,
+                text: "romaji".to_string(),
+            },
+        ];
+        let source = track(vec![line]);
+        let timeline = CompiledTimeline::compile(&source, TimelineContext::default());
+        let area = Rect::new(0, 0, 80, 24);
+
+        for (filter, expected) in [
+            (AnnotationFilter::All, vec!["translated", "romaji"]),
+            (AnnotationFilter::Translation, vec!["translated"]),
+            (AnnotationFilter::Romanization, vec!["romaji"]),
+            (AnnotationFilter::Off, Vec::new()),
+        ] {
+            let mut state = annotated_state(CylinderAnnotationMode::Show, true);
+            state.annotation_filter = filter;
+            let rows = collect_annotations(
+                &state,
+                &annotation_cursor(Some(0)),
+                &timeline,
+                &source,
+                area,
+                1,
+            );
+            let texts = rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>();
+            assert_eq!(texts, expected, "{filter:?}");
+        }
     }
 
     #[test]

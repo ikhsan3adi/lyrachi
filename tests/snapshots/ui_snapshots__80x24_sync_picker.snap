@@ -1,0 +1,28 @@
+---
+source: tests/ui_snapshots.rs
+expression: "render_state(state, width, height, effective_ms)"
+---
+                                Yellow  Coldplay
+
+
+          ╭ Tap to sync (10/24) ─────────────────────────────────────╮
+          │                                                          │
+          │  Coldplay - Yellow                                       │
+          │     0:03  Line number 3                                  │
+          │     0:04  Line number 4                                  │
+          │     0:05  Line number 5                                  │
+          │     0:06  Line number 6                                  │
+          │     0:07  Line number 7                                  │
+          │     0:08  Line number 8                                  │
+          │     0:09  Line number 9                                  │
+          │     0:10  Line number 10                                 │
+          │     0:11  Line number 11                                 │
+          │     0:12  Line number 12                                 │
+          │     0:13  Line number 13                                 │
+          │     0:14  Line number 14                                 │
+          │     0:15  Line number 15                                 │
+          │                                                          │
+          ╰──────────────────── Up/Down move  Enter sync  Esc cancel ╯
+
+
+playing · 00:09/04:27 · block · lrclib · -300 ms                          ? help

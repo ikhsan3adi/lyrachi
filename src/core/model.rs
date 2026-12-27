@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-pub const PARSER_VERSION: u16 = 2;
+pub const PARSER_VERSION: u16 = 3;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct CanonicalTrackKey {
@@ -83,6 +83,64 @@ pub enum AnnotationKind {
     Background,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+pub enum AnnotationFilter {
+    #[default]
+    All,
+    Translation,
+    Romanization,
+    Off,
+}
+
+impl AnnotationFilter {
+    pub const ALL: [Self; 4] = [Self::All, Self::Translation, Self::Romanization, Self::Off];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Translation => "translation",
+            Self::Romanization => "romanization",
+            Self::Off => "off",
+        }
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::All => "all",
+            Self::Translation => "translation only",
+            Self::Romanization => "romanization only",
+            Self::Off => "off",
+        }
+    }
+
+    pub fn from_config_name(name: &str) -> Option<Self> {
+        match name {
+            "all" => Some(Self::All),
+            "translation" => Some(Self::Translation),
+            "romanization" => Some(Self::Romanization),
+            "off" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Translation,
+            Self::Translation => Self::Romanization,
+            Self::Romanization => Self::Off,
+            Self::Off => Self::All,
+        }
+    }
+
+    pub const fn keeps(self, kind: AnnotationKind) -> bool {
+        match kind {
+            AnnotationKind::Background | AnnotationKind::Secondary => true,
+            AnnotationKind::Translation => matches!(self, Self::All | Self::Translation),
+            AnnotationKind::Romanization => matches!(self, Self::All | Self::Romanization),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Annotation {
     pub kind: AnnotationKind,
@@ -137,7 +195,7 @@ mod tests {
 
     #[test]
     fn parser_version_tracks_the_syllable_ir() {
-        assert_eq!(PARSER_VERSION, 2);
+        assert_eq!(PARSER_VERSION, 3);
     }
 
     #[test]

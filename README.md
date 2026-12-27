@@ -14,7 +14,7 @@
 
 <div align="center">
 
-[![version](https://img.shields.io/badge/version-0.5.0-blue?style=flat-square)](#building-and-installing)
+[![version](https://img.shields.io/badge/version-0.6.0-blue?style=flat-square)](#building-and-installing)
 [![crates.io](https://img.shields.io/crates/v/lyrachi?style=flat-square&label=crates.io&logo=rust&logoColor=white)](https://crates.io/crates/lyrachi)
 [![rust](https://img.shields.io/badge/rust-1.89%2B-orange?style=flat-square)](#building-and-installing)
 [![platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-red?style=flat-square)](#media-players)
@@ -58,6 +58,8 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
+- Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
+- Translation and romanization rows you can cycle at runtime with `a`.
 - Headless mode: `lyrachi pipe` streams the current line to status bars like waybar, and `lyrachi status --json` reports player and lyric state for scripts.
 
 ## Media players
@@ -197,6 +199,7 @@ Four builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, 
 - The MediaRemote path follows only the single source macOS selects as Now Playing, and it depends on `media-control`, whose adapter API may change between minor releases. When the binary is missing or the stream fails, Lyrachi falls back to AppleScript.
 - Spotify's position can freeze during crossfade, and its seconds-versus-milliseconds reporting is decided by a heuristic that real-world dumps may correct.
 - Selecting `media.backends = ["applescript"]` on a non-macOS platform warns and drops the entry, which leaves the backend allowlist empty (every supported backend enabled).
+- Big-text glyphs cover Latin, Greek, Japanese, Korean, and Chinese. Thai, Arabic, Cyrillic, and emoji have no big-text glyphs. In block and kinetic, text made mostly of them is shown in the normal terminal font, and a few of them among supported characters show as `?`. Cylinder and canvas3d always show them as `?`.
 - On Windows, Lyrachi follows whole SMTC sessions: it cannot tell two browser tabs apart, and players that never refresh their timeline report a stale sample age.
 - On Windows, browsers only carry a playback position when the website pushes one (`mediaSession.setPositionState`). Sites that set it once at play start leave the position frozen, and sites that never set it report zero, so Lyrachi starts from that stale value instead of the real one. Seek or pause-resume once to re-anchor, or use the WebNowPlaying extension, which reports the position live.
 - Online providers need network access. `--offline` or `[providers] network = false` restricts Lyrachi to local files.
@@ -216,6 +219,7 @@ A spectrum visualizer and beat-synced animation are planned further out.
 - The QRC singer-prefix rules follow the behavior of the braccato parsers (`@braccato/parsers`).
 - The lrc.red provider uses the public [lrc.red](https://lrc.red) API. lrc.red asks apps that use it to credit the service and link back to it.
 - Built with ratatui, crossterm, tachyonfx, zbus, the `windows` crate, rusqlite, notify, toml_edit, glam, and font8x8, among the dependencies listed in [Cargo.toml](Cargo.toml).
+- Big-text glyphs beyond font8x8 come from [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) by TakWolf (OFL-1.1), which builds on Misaki, Galmuri, MisekiBitmap and BoutiqueBitmap7x7. Their licenses ship in `assets/licenses/`.
 
 ## License
 

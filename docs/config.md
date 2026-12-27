@@ -136,6 +136,7 @@ connects to. Disabled by default.
 | `status_bar`     | string enum | `"bottom"`          | `"bottom"`, `"top"`, `"off"`, or `"auto"`. An invalid value discards the whole file (enum parsing).                                                                                                            |
 | `display_mode`   | string      | `"normal"`          | One of `"normal"`, `"block"`, `"kinetic"`, `"cylinder"`, `"canvas3d"`. Unknown values warn and keep the default.                                                                                               |
 | `word_highlight` | boolean     | `true`              | Word-level karaoke highlighting when the lyric source carries word timing.                                                                                                                                     |
+| `annotations`    | string      | `"all"`             | Translation and romanization rows: `"all"`, `"translation"`, `"romanization"`, or `"off"`. Background and secondary vocals always stay. Unknown values warn and keep `"all"`. Cycle at runtime with `a`.       |
 | `fps_active`     | integer     | `60`                | 15..=120. Frame rate while wipe, effect, or countdown animations are running; idle rendering wakes at most about once per second.                                                                              |
 | `style`          | string      | `"builtin:default"` | Active style profile: a builtin preset (`builtin:default`, `builtin:dark`, `builtin:aurora`, `builtin:minimal`) or the name of a `.toml` file in the styles directory. Empty values warn and keep the default. |
 
@@ -175,10 +176,11 @@ Tuning for the canvas3d display mode.
 
 Toggles you change while the TUI runs are written back into your
 `config.toml`: `ui.fullscreen`, `ui.show_header`, `ui.status_bar`,
-`ui.display_mode`, `ui.word_highlight`, `ui.cylinder.speed_pct`,
+`ui.display_mode`, `ui.word_highlight`, `ui.annotations`, `ui.cylinder.speed_pct`,
 `ui.canvas3d.speed_pct`, `ui.canvas3d.tilt_deg`, `ui.canvas3d.spawn_y_pct`,
 `ui.canvas3d.zoom_pct`, and `ui.style`. Other cylinder and canvas3d keys
-(`annotations`, `speed`, `entry_lead_ms`, `flip`) are not persisted. The write
+(`ui.cylinder.annotations`, `speed`, `entry_lead_ms`, `flip`) are not
+persisted; `ui.annotations` is. The write
 goes through `toml_edit`, so your comments and key order survive, and it lands
 atomically (temp file, fsync, rename).
 

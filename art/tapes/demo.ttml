@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Demo lyric sidecar for the README mode recordings: latin main text with
-     word-level timing, and two stacked translations per line rotating
-     through Japanese, Korean, Chinese, Russian, and Indonesian. Translations
-     render as plain terminal text in every display mode, so the wider
-     scripts stay readable; Arabic is left out on purpose because most
-     terminals do not shape Arabic. -->
+<!-- Demo lyric sidecar for the README mode recordings: made-up lines with
+     word-level timing. The first three are English, Japanese, and Korean to
+     show the big-text glyphs, the latter two with romanization. The other
+     translations rotate through Japanese, Korean, Chinese, Russian, and
+     Indonesian and render as plain terminal text in every display mode;
+     Arabic is left out on purpose because most terminals do not shape it. -->
 <tt xmlns="http://www.w3.org/ns/ttml"
     xmlns:ttm="http://www.w3.org/ns/ttml#metadata"
     xml:lang="en">
@@ -21,14 +21,14 @@
         <span ttm:role="x-translation">종이 등불이 밤을 떠다니네</span>
       </p>
       <p begin="00:00:07.000" end="00:00:10.500" ttm:agent="v1">
-        <span begin="7.000s" end="7.600s">Rivers</span> <span begin="7.600s" end="8.400s">carry</span> <span begin="8.400s" end="8.900s">every</span> <span begin="8.900s" end="9.500s">light</span> <span begin="9.500s" end="9.900s">we</span> <span begin="9.900s" end="10.500s">lose</span>
-        <span ttm:role="x-translation">강물은 사라진 빛을 실어 보내네</span>
-        <span ttm:role="x-translation">Реки уносят каждый потерянный свет</span>
+        <span begin="7.000s" end="7.800s">紙の</span><span begin="7.800s" end="8.800s">灯りが</span><span begin="8.800s" end="9.600s">川を</span><span begin="9.600s" end="10.500s">渡る</span>
+        <span ttm:role="x-roman">kami no akari ga kawa o wataru</span>
+        <span ttm:role="x-translation">Paper lights cross the river</span>
       </p>
       <p begin="00:00:12.000" end="00:00:15.500" ttm:agent="v1">
-        <span begin="12.000s" end="12.700s">Slow</span> <span begin="12.700s" end="13.400s">water</span> <span begin="13.400s" end="14.200s">remembers</span> <span begin="14.200s" end="14.800s">where</span> <span begin="14.800s" end="15.100s">we</span> <span begin="15.100s" end="15.500s">walked</span>
-        <span ttm:role="x-translation">缓慢的水记得我们走过的地方</span>
-        <span ttm:role="x-translation">Медленная вода помнит наши шаги</span>
+        <span begin="12.000s" end="13.300s">별빛이</span> <span begin="13.300s" end="14.300s">강을</span> <span begin="14.300s" end="15.500s">따라</span>
+        <span ttm:role="x-roman">byeolbichi gangeul ttara</span>
+        <span ttm:role="x-translation">Starlight follows the river</span>
       </p>
       <p begin="00:00:17.000" end="00:00:21.000" ttm:agent="v1">
         <span begin="17.000s" end="17.800s">Hold</span> <span begin="17.800s" end="18.300s">the</span> <span begin="18.300s" end="19.100s">evening</span> <span begin="19.100s" end="19.800s">open</span> <span begin="19.800s" end="20.200s">a</span> <span begin="20.200s" end="20.600s">while</span> <span begin="20.600s" end="21.000s">longer</span>

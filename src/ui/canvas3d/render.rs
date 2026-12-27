@@ -354,7 +354,7 @@ mod tests {
 
     #[test]
     fn unrenderable_cluster_uses_placeholder_points() {
-        let (glyphs, _) = glyphs_for_text("世", 1);
+        let (glyphs, _) = glyphs_for_text("ก", 1);
         assert_eq!(glyphs.len(), 1);
         let placeholder: Vec<(u8, u8)> = {
             let mut points = Vec::new();
@@ -362,6 +362,16 @@ mod tests {
             points
         };
         assert_eq!(glyphs[0].points, placeholder);
+    }
+
+    #[test]
+    fn cjk_cluster_uses_font_points_instead_of_the_placeholder() {
+        let (glyphs, _) = glyphs_for_text("世", 1);
+        assert_eq!(glyphs.len(), 1);
+        let mut points = Vec::new();
+        push_source_points(source_bitmap('世').unwrap(), &mut points);
+        assert!(!points.is_empty());
+        assert_eq!(glyphs[0].points, points);
     }
 
     #[test]

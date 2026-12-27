@@ -7,11 +7,13 @@ expression: "render_state(state, width, height, effective_ms)"
       │                                                                  │
       │  ?           Toggle help overlay                                 │
       │  r           Refetch lyrics                                      │
+      │  o           Tap-to-sync line picker                             │
       │  f           Toggle fullscreen                                   │
       │  t           Toggle title bar                                    │
       │  s           Toggle status bar                                   │
       │  m           Cycle mode: normal/block/kinetic/cylinder/canvas3d  │
       │  w           Toggle word highlight                               │
+      │  a           Cycle translation/romanization                      │
       │  Tab         Peek at hidden status bar                           │
       │  S           Cycle style preset                                  │
       │  [           Shift timing -100 ms                                │
@@ -22,7 +24,5 @@ expression: "render_state(state, width, height, effective_ms)"
       │  c, Enter    Open context menu                                   │
       │  q, Ctrl+C   Quit                                                │
       │                                                                  │
-      │  Cylinder / Canvas3D                                             │
-      │                                                                  │
-      ╰────────────────────────── 18/29 · Up/Down scroll · ? / Esc close ╯
+      ╰────────────────────────── 18/31 · Up/Down scroll · ? / Esc close ╯
 playing · 00:09/04:27 · normal · lrclib · -300 ms                         ? help

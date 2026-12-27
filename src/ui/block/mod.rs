@@ -4,6 +4,7 @@ use std::mem::size_of;
 
 pub mod font;
 pub mod geometry;
+pub mod glyph_data;
 pub mod layout;
 pub mod render;
 pub(crate) mod stage;

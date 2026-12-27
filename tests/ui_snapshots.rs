@@ -853,6 +853,49 @@ fn block_mode_word_highlight_off_styles_the_whole_active_line() {
     assert!(cell.modifier.contains(Modifier::BOLD));
 }
 
+fn sync_picker_state() -> UiState {
+    let mut state = block_word_sync();
+    state.set_lyrics(SyncedTrack {
+        source_provider: "lrclib".to_string(),
+        source_track_id: Some("sync-picker".to_string()),
+        parser_version: 2,
+        is_instrumental: false,
+        granularity: SyncGranularity::Line,
+        intrinsic_offset_ms: 0,
+        user_offset_ms: 0,
+        match_confidence: 1.0,
+        lines: (0..24)
+            .map(|index| {
+                line(
+                    index * 1_000,
+                    index * 1_000 + 1_000,
+                    &format!("Line number {index}"),
+                    Vec::new(),
+                    Vec::new(),
+                )
+            })
+            .collect(),
+    });
+    state.open_sync_picker(9_500).unwrap();
+    state
+}
+
+#[test]
+fn sync_picker_80x24() {
+    snapshot(&mut sync_picker_state(), 80, 24, 9_500, "80x24_sync_picker");
+}
+
+#[test]
+fn sync_picker_120x40() {
+    snapshot(
+        &mut sync_picker_state(),
+        120,
+        40,
+        9_500,
+        "120x40_sync_picker",
+    );
+}
+
 #[test]
 fn block_context_uses_one_font_when_one_line_falls_back() {
     let mut state = base_state();
@@ -869,7 +912,7 @@ fn block_context_uses_one_font_when_one_line_falls_back() {
         lines: vec![
             line(0, 1_000, "Before context", Vec::new(), Vec::new()),
             line(1_000, 3_000, "Active line", Vec::new(), Vec::new()),
-            line(3_000, 5_000, "你好世界", Vec::new(), Vec::new()),
+            line(3_000, 5_000, "สวัสดีครับ", Vec::new(), Vec::new()),
         ],
     });
 
@@ -878,7 +921,7 @@ fn block_context_uses_one_font_when_one_line_falls_back() {
         find_text(&buffer, "Before context").is_some(),
         "all context lines must use plain text when one cannot render as block"
     );
-    assert!(find_text(&buffer, "你").is_some());
+    assert!(find_text(&buffer, "ส").is_some());
     assert!(
         find_text(&buffer, "Active line").is_none(),
         "the active line should keep block typography"

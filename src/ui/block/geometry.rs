@@ -12,14 +12,21 @@ const MUSIC_NOTE_BEAMED: [u8; 8] = [
     0b00111100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00110110, 0b00111111,
 ];
 
+const ELLIPSIS: [u8; 8] = [0, 0, 0, 0, 0, 0b00101010, 0b00101010, 0];
+
 pub fn source_bitmap(ch: char) -> Option<[u8; 8]> {
     match ch {
         '♪' => Some(MUSIC_NOTE_SINGLE),
         '♫' => Some(MUSIC_NOTE_BEAMED),
+        '…' => Some(ELLIPSIS),
+        '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{2032}' => source_bitmap('\''),
+        '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{2033}' => source_bitmap('"'),
+        '\u{2010}'..='\u{2015}' => source_bitmap('-'),
         _ => BASIC_FONTS
             .get(ch)
             .or_else(|| LATIN_FONTS.get(ch))
-            .or_else(|| GREEK_FONTS.get(ch)),
+            .or_else(|| GREEK_FONTS.get(ch))
+            .or_else(|| super::glyph_data::bitmap(ch)),
     }
 }
 
@@ -55,14 +62,40 @@ mod tests {
     use super::*;
 
     #[test]
-    fn source_bitmap_covers_latin_greek_and_notes() {
+    fn source_bitmap_covers_latin_greek_notes_and_cjk() {
         assert!(source_bitmap('A').is_some());
         assert!(source_bitmap('ß').is_some());
         assert!(source_bitmap('Ω').is_some());
         assert!(source_bitmap('♪').is_some());
+        assert!(source_bitmap('あ').is_some());
         assert!(source_bitmap('♫').is_some());
-        assert!(source_bitmap('世').is_none());
+        assert!(source_bitmap('世').is_some());
+        assert!(source_bitmap('ก').is_none());
         assert!(source_bitmap('👩').is_none());
+    }
+
+    #[test]
+    fn source_bitmap_maps_typographic_punctuation() {
+        for (ch, ascii) in [
+            ('\u{2018}', '\''),
+            ('\u{2019}', '\''),
+            ('\u{201a}', '\''),
+            ('\u{2032}', '\''),
+            ('\u{201c}', '"'),
+            ('\u{201d}', '"'),
+            ('\u{201e}', '"'),
+            ('\u{2033}', '"'),
+            ('\u{2010}', '-'),
+            ('\u{2011}', '-'),
+            ('\u{2012}', '-'),
+            ('\u{2013}', '-'),
+            ('\u{2014}', '-'),
+            ('\u{2015}', '-'),
+        ] {
+            assert_eq!(source_bitmap(ch), source_bitmap(ascii), "{ch:?}");
+        }
+        let ink_rows = |ch| source_bitmap(ch).unwrap().map(|row| row != 0);
+        assert_eq!(ink_rows('…'), ink_rows('.'), "ellipsis baseline");
     }
 
     #[test]

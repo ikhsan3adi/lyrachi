@@ -6,12 +6,14 @@ pub enum KeyScope {
     Help,
     ContextMenu,
     SearchInput,
+    SyncPicker,
 }
 
 impl KeyScope {
-    pub const INTERCEPT_ORDER: [Self; 4] = [
+    pub const INTERCEPT_ORDER: [Self; 5] = [
         Self::SearchInput,
         Self::ContextMenu,
+        Self::SyncPicker,
         Self::Help,
         Self::Global,
     ];
@@ -26,6 +28,7 @@ pub enum KeyAction {
     ToggleStatus,
     ToggleDisplayMode,
     ToggleWordHighlight,
+    CycleAnnotations,
     PeekStatusBar,
     CycleStyle,
     OffsetBack,
@@ -51,6 +54,10 @@ pub enum KeyAction {
     SearchSwitchField,
     SearchBackspace,
     SearchSubmit,
+    OpenSyncPicker,
+    SyncPickerUp,
+    SyncPickerDown,
+    SyncPickerConfirm,
 }
 
 impl KeyAction {
@@ -62,6 +69,7 @@ impl KeyAction {
         Self::ToggleStatus,
         Self::ToggleDisplayMode,
         Self::ToggleWordHighlight,
+        Self::CycleAnnotations,
         Self::PeekStatusBar,
         Self::CycleStyle,
         Self::OffsetBack,
@@ -87,6 +95,10 @@ impl KeyAction {
         Self::SearchSwitchField,
         Self::SearchBackspace,
         Self::SearchSubmit,
+        Self::OpenSyncPicker,
+        Self::SyncPickerUp,
+        Self::SyncPickerDown,
+        Self::SyncPickerConfirm,
     ];
 }
 
@@ -233,6 +245,41 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         description: "Quit",
     },
     KeyBinding {
+        scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Up,
+        action: KeyAction::SyncPickerUp,
+        key_label: "Up",
+        description: "Select the previous line",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Down,
+        action: KeyAction::SyncPickerDown,
+        key_label: "Down",
+        description: "Select the next line",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Enter,
+        action: KeyAction::SyncPickerConfirm,
+        key_label: "Enter",
+        description: "Sync the selected line",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Esc,
+        action: KeyAction::CloseModal,
+        key_label: "Esc",
+        description: "Cancel tap-to-sync",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::CtrlChar('c'),
+        action: KeyAction::Quit,
+        key_label: "Ctrl+C",
+        description: "Quit",
+    },
+    KeyBinding {
         scope: KeyScope::Global,
         trigger: KeyTrigger::Char('?'),
         action: KeyAction::ToggleHelp,
@@ -245,6 +292,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         action: KeyAction::Refetch,
         key_label: "r",
         description: "Refetch lyrics",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('o'),
+        action: KeyAction::OpenSyncPicker,
+        key_label: "o",
+        description: "Tap-to-sync line picker",
     },
     KeyBinding {
         scope: KeyScope::Global,
@@ -280,6 +334,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         action: KeyAction::ToggleWordHighlight,
         key_label: "w",
         description: "Toggle word highlight",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('a'),
+        action: KeyAction::CycleAnnotations,
+        key_label: "a",
+        description: "Cycle translation/romanization",
     },
     KeyBinding {
         scope: KeyScope::Global,
@@ -663,6 +724,7 @@ mod tests {
         assert!(KeyScope::INTERCEPT_ORDER.starts_with(&[
             KeyScope::SearchInput,
             KeyScope::ContextMenu,
+            KeyScope::SyncPicker,
             KeyScope::Help,
             KeyScope::Global,
         ]));

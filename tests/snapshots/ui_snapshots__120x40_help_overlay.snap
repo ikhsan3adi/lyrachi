@@ -4,16 +4,17 @@ expression: "render_state(state, width, height, effective_ms)"
 ---
                                                     Yellow  Coldplay
 
-
                     ╭ Keybindings ─────────────────────────────────────────────────────────────────╮
                     │                                                                              │
                     │  ?           Toggle help overlay                                             │
                     │  r           Refetch lyrics                                                  │
+                    │  o           Tap-to-sync line picker                                         │
                     │  f           Toggle fullscreen                                               │
                     │  t           Toggle title bar                                                │
                     │  s           Toggle status bar                                               │
                     │  m           Cycle mode: normal/block/kinetic/cylinder/canvas3d              │
                     │  w           Toggle word highlight                                           │
+                    │  a           Cycle translation/romanization                                  │
                     │  Tab         Peek at hidden status bar                                       │
                     │  S           Cycle style preset                                              │
                     │  [           Shift timing -100 ms                                            │
@@ -38,7 +39,6 @@ expression: "render_state(state, width, height, effective_ms)"
                     │  >           Text zoom +10%                                                  │
                     │                                                                              │
                     ╰─────────────────────────────────────────────────────────────── ? / Esc close ╯
-
 
 
 playing limusic · 00:09/04:27 · normal/default · lrclib/word 97% · tr · word-hl on · -300 ms                      ? help

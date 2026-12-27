@@ -174,13 +174,16 @@ mod tests {
     }
 
     #[test]
-    fn covers_basic_latin_extended_latin_and_greek() {
+    fn covers_basic_latin_extended_latin_greek_and_cjk() {
         assert!(glyph_bitmap('A', BlockFontSize::Block).is_some());
         assert!(glyph_bitmap('ß', BlockFontSize::Block).is_some());
         assert!(glyph_bitmap('Ω', BlockFontSize::Block).is_some());
         assert!(glyph_bitmap('♪', BlockFontSize::Block).is_some());
         assert!(glyph_bitmap('♫', BlockFontSize::Block).is_some());
-        assert!(glyph_bitmap('世', BlockFontSize::Block).is_none());
+        assert!(glyph_bitmap('世', BlockFontSize::Block).is_some());
+        assert!(glyph_bitmap('한', BlockFontSize::Block).is_some());
+        assert!(glyph_bitmap('ł', BlockFontSize::Block).is_some());
+        assert!(glyph_bitmap('ก', BlockFontSize::Block).is_none());
         assert!(glyph_bitmap('👩', BlockFontSize::Block).is_none());
     }
 
