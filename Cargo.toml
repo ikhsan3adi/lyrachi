@@ -93,7 +93,7 @@ with other tools.\
 assets = [
   ["target/release/lyrachi", "usr/bin/", "0755"],
   ["README.md", "usr/share/doc/lyrachi/", "644"],
-  ["assets/licenses/*", "usr/share/doc/lyrachi/licenses/", "644"],
+  ["assets/licenses/**/*", "usr/share/doc/lyrachi/licenses/", "644"],
 ]
 
 [package.metadata.generate-rpm]

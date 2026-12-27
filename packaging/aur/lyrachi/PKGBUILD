@@ -35,7 +35,10 @@ package() {
   install -Dm0755 -t "$pkgdir/usr/bin/" target/release/lyrachi
   install -Dm0644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   install -Dm0644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
-  for notice in assets/licenses/*/*; do
-    install -Dm0644 "$notice" "$pkgdir/usr/share/licenses/$pkgname/$notice"
-  done
+  # Bundled bitmap font notices. 0.5.0 crates predate them, so a build of an
+  # older crate keeps working; 0.6.0 and later ship the folder.
+  if [ -d assets/licenses ]; then
+    find assets/licenses -type f -exec \
+      install -Dm0644 {} "$pkgdir/usr/share/licenses/$pkgname/{}" \;
+  fi
 }
