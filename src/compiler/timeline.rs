@@ -3,7 +3,9 @@ use std::hash::{Hash, Hasher};
 
 use crate::compiler::phrase::{PhraseChunk, compile_line_phrases};
 use crate::core::clock::PlaybackStatus;
-use crate::core::model::{LineRole, SyncGranularity, SyncedTrack, WordToken};
+use crate::core::model::{
+    AnnotationFilter, AnnotationKind, LineRole, SyncGranularity, SyncedTrack, WordToken,
+};
 use crate::core::text::{estimate_word_timings, wrap_text_with_ambiguous};
 
 pub const HORIZONTAL_PADDING: u16 = 2;
@@ -24,6 +26,7 @@ pub struct TimelineContext {
     pub instrumental_marker: char,
     pub min_gap_ms: u64,
     pub track_duration_ms: Option<u64>,
+    pub annotation_filter: AnnotationFilter,
 }
 
 impl Default for TimelineContext {
@@ -38,6 +41,7 @@ impl Default for TimelineContext {
             instrumental_marker: crate::style::DEFAULT_INSTRUMENTAL_MARKER,
             min_gap_ms: DEFAULT_MIN_GAP_MS,
             track_duration_ms: None,
+            annotation_filter: AnnotationFilter::All,
         }
     }
 }
@@ -171,6 +175,10 @@ impl CompiledTimeline {
                 let wrapped_annotations = line
                     .annotations
                     .iter()
+                    .filter(|annotation| {
+                        annotation.kind == AnnotationKind::Secondary
+                            || context.annotation_filter.keeps(annotation.kind)
+                    })
                     .flat_map(|annotation| {
                         wrap_text_with_ambiguous(
                             &annotation.text,
@@ -559,6 +567,50 @@ mod tests {
     }
 
     #[test]
+    fn annotation_filter_keeps_secondary_and_background_always() {
+        let mut track = track();
+        track.lines[0].annotations = vec![
+            crate::core::model::Annotation {
+                kind: AnnotationKind::Translation,
+                text: "translated".to_string(),
+            },
+            crate::core::model::Annotation {
+                kind: AnnotationKind::Romanization,
+                text: "romaji".to_string(),
+            },
+            crate::core::model::Annotation {
+                kind: AnnotationKind::Secondary,
+                text: "echo".to_string(),
+            },
+            crate::core::model::Annotation {
+                kind: AnnotationKind::Background,
+                text: "bg".to_string(),
+            },
+        ];
+        let mut context = TimelineContext::new(80);
+
+        for (filter, expected) in [
+            (
+                AnnotationFilter::All,
+                vec!["translated", "romaji", "echo", "bg"],
+            ),
+            (
+                AnnotationFilter::Translation,
+                vec!["translated", "echo", "bg"],
+            ),
+            (AnnotationFilter::Romanization, vec!["romaji", "echo", "bg"]),
+            (AnnotationFilter::Off, vec!["echo", "bg"]),
+        ] {
+            context.annotation_filter = filter;
+            let timeline = CompiledTimeline::compile(&track, context);
+            assert_eq!(
+                timeline.lines[0].wrapped_annotations, expected,
+                "{filter:?}"
+            );
+        }
+    }
+
+    #[test]
     fn wraps_lines_and_annotations_within_viewport() {
         let timeline = CompiledTimeline::compile(&track(), TimelineContext::new(16));
 
@@ -817,6 +869,10 @@ mod tests {
             },
             TimelineContext {
                 track_duration_ms: Some(180_000),
+                ..base
+            },
+            TimelineContext {
+                annotation_filter: AnnotationFilter::Off,
                 ..base
             },
         ];

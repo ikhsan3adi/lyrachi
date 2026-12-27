@@ -21,7 +21,9 @@ use std::time::{Duration, Instant};
 use crate::compiler::timeline::{CompiledTimeline, TimelineContext};
 use crate::config::{DEFAULT_GLOBAL_OFFSET_MS, StatusBarMode};
 use crate::core::clock::PlaybackStatus;
-use crate::core::model::{AnnotationKind, LineRole, SyncGranularity, SyncedTrack};
+use crate::core::model::{
+    AnnotationFilter, AnnotationKind, LineRole, SyncGranularity, SyncedTrack,
+};
 use crate::media::{BackendKind, MediaAvailability, TrackMeta};
 use crate::offsets::{MAX_OFFSET_MS, MIN_OFFSET_MS};
 use crate::style::{HighlightMode, InstrumentalStyle, ResolvedStyle};
@@ -192,6 +194,7 @@ pub struct UiState {
     pub canvas3d_spawn_y_pct: u16,
     pub canvas3d_zoom_pct: u16,
     pub word_highlight: bool,
+    pub annotation_filter: AnnotationFilter,
     pub fps_active: u16,
     pub style: ResolvedStyle,
     pub modal: Option<UiModal>,
@@ -249,6 +252,7 @@ impl UiState {
             canvas3d_spawn_y_pct: canvas3d::CANVAS3D_DEFAULT_SPAWN_PCT,
             canvas3d_zoom_pct: canvas3d::CANVAS3D_DEFAULT_ZOOM_PCT,
             word_highlight: true,
+            annotation_filter: AnnotationFilter::All,
             fps_active: 60,
             style: ResolvedStyle::default(),
             modal: None,
@@ -1168,11 +1172,26 @@ impl UiState {
         start
     }
 
+    pub fn set_annotation_filter(&mut self, filter: AnnotationFilter) {
+        if self.annotation_filter == filter {
+            return;
+        }
+        self.annotation_filter = filter;
+        self.recompile_if_context_changed();
+    }
+
+    pub fn cycle_annotation_filter(&mut self) -> AnnotationFilter {
+        let next = self.annotation_filter.next();
+        self.set_annotation_filter(next);
+        next
+    }
+
     fn sync_timeline_context(&mut self) {
         self.timeline_context.viewport_width = self.viewport_width;
         self.timeline_context.synthetic_word_timing = self.style.synthetic_word_timing;
         self.timeline_context.phrase_max_chars = self.style.big_text_max_chars_per_phrase;
         self.timeline_context.instrumental_marker = self.style.instrumental_marker;
+        self.timeline_context.annotation_filter = self.annotation_filter;
         self.timeline_context.track_duration_ms =
             self.track.as_ref().and_then(|track| track.duration_ms);
     }
@@ -1494,6 +1513,64 @@ mod tests {
             words: Vec::new(),
             annotations: Vec::new(),
         }
+    }
+
+    #[test]
+    fn cycling_annotations_recompiles_the_timeline() {
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.set_lyrics(SyncedTrack {
+            lines: vec![LyricLine {
+                start_ms: 0,
+                end_ms: 1_000,
+                role: LineRole::Primary,
+                text: "line".to_string(),
+                words: Vec::new(),
+                annotations: vec![
+                    crate::core::model::Annotation {
+                        kind: AnnotationKind::Translation,
+                        text: "translated".to_string(),
+                    },
+                    crate::core::model::Annotation {
+                        kind: AnnotationKind::Romanization,
+                        text: "romaji".to_string(),
+                    },
+                ],
+            }],
+            ..track(SyncGranularity::Line)
+        });
+        assert_eq!(
+            state.timeline().unwrap().lines[0].wrapped_annotations,
+            ["translated", "romaji"]
+        );
+
+        assert_eq!(
+            state.cycle_annotation_filter(),
+            AnnotationFilter::Translation
+        );
+        assert_eq!(
+            state.timeline().unwrap().lines[0].wrapped_annotations,
+            ["translated"]
+        );
+        assert_eq!(
+            state.cycle_annotation_filter(),
+            AnnotationFilter::Romanization
+        );
+        assert_eq!(
+            state.timeline().unwrap().lines[0].wrapped_annotations,
+            ["romaji"]
+        );
+        assert_eq!(state.cycle_annotation_filter(), AnnotationFilter::Off);
+        assert!(
+            state.timeline().unwrap().lines[0]
+                .wrapped_annotations
+                .is_empty()
+        );
+        assert_eq!(state.cycle_annotation_filter(), AnnotationFilter::All);
+        assert_eq!(
+            state.timeline().unwrap().lines[0].wrapped_annotations,
+            ["translated", "romaji"]
+        );
     }
 
     #[test]

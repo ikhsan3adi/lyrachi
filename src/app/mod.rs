@@ -241,6 +241,7 @@ pub async fn run(
     state.set_canvas3d_zoom_pct(config.canvas3d_zoom_pct);
     state.cylinder_speed_pct = config.cylinder_speed_pct;
     state.word_highlight = config.word_highlight;
+    state.annotation_filter = config.annotation_filter;
     state.fps_active = config.fps_active;
     refresh_hidden_status_banner(&mut state, Instant::now());
     let mut clock = PlaybackClock::new();
@@ -1482,6 +1483,20 @@ fn handle_input_with_runtime(
             persist_preferences(state, config_file, now);
             InputOutcome::default()
         }
+        KeyAction::CycleAnnotations => {
+            let filter = state.cycle_annotation_filter();
+            persist_preferences(state, config_file, now);
+            if !state.style.annotations_show {
+                state.show_banner_as(
+                    format!("annotations: {} (hidden by style)", filter.label()),
+                    BannerSeverity::Warning,
+                    now,
+                );
+            } else {
+                state.show_banner(format!("annotations: {}", filter.label()), now);
+            }
+            InputOutcome::default()
+        }
         KeyAction::PeekStatusBar => {
             state.peek_status_bar(now);
             InputOutcome::default()
@@ -2000,6 +2015,7 @@ fn persist_preferences(state: &mut UiState, config_file: Option<&Path>, now: Ins
         status_bar,
         display_mode: state.display_mode,
         word_highlight: state.word_highlight,
+        annotation_filter: state.annotation_filter,
         cylinder_speed_pct: state.cylinder_speed_pct,
         canvas3d_speed_pct: state.canvas3d_speed_pct,
         canvas3d_tilt_deg: state.canvas3d_tilt_deg,

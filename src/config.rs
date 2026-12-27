@@ -6,6 +6,7 @@ use serde::Deserialize;
 
 use crate::app::resolve::L1_CACHE_CAPACITY;
 use crate::cli::Args;
+use crate::core::model::AnnotationFilter;
 use crate::media::config::is_valid_extension_origin;
 use crate::media::{BackendKind, MediaConfig};
 use crate::providers::Provider;
@@ -49,6 +50,7 @@ pub struct RuntimeConfig {
     pub canvas3d_spawn_y_pct: u16,
     pub canvas3d_zoom_pct: u16,
     pub word_highlight: bool,
+    pub annotation_filter: AnnotationFilter,
     pub fps_active: u16,
     pub style: String,
     pub color_mode: ColorMode,
@@ -83,6 +85,7 @@ impl Default for RuntimeConfig {
             canvas3d_spawn_y_pct: crate::ui::canvas3d::CANVAS3D_DEFAULT_SPAWN_PCT,
             canvas3d_zoom_pct: crate::ui::canvas3d::CANVAS3D_DEFAULT_ZOOM_PCT,
             word_highlight: true,
+            annotation_filter: AnnotationFilter::All,
             fps_active: 60,
             style: DEFAULT_STYLE_NAME.to_string(),
             color_mode: ColorMode::Auto,
@@ -196,6 +199,14 @@ fn apply_file(config: &mut RuntimeConfig, file: FileConfig, warnings: &mut Vec<S
             Some(mode) => config.display_mode = mode,
             None => warnings.push(format!(
                 "config: unknown ui.display_mode `{name}`; valid values: normal, block, kinetic, cylinder, canvas3d"
+            )),
+        }
+    }
+    if let Some(annotations) = file.ui.annotations {
+        match AnnotationFilter::from_config_name(&annotations) {
+            Some(filter) => config.annotation_filter = filter,
+            None => warnings.push(format!(
+                "config: unknown ui.annotations `{annotations}`; valid values: all, translation, romanization, off"
             )),
         }
     }
@@ -623,6 +634,7 @@ pub struct UiSection {
     pub show_header: Option<bool>,
     pub status_bar: Option<StatusBarMode>,
     pub display_mode: Option<String>,
+    pub annotations: Option<String>,
     pub cylinder: Option<CylinderSection>,
     pub canvas3d: Option<Canvas3dSection>,
     pub word_highlight: Option<bool>,
@@ -750,6 +762,9 @@ status_bar = "bottom"
 display_mode = "normal"
 # Enable word-level karaoke highlighting
 word_highlight = true
+# Translation and romanization rows: "all", "translation", "romanization",
+# or "off"; cycle at runtime with "a"
+annotations = "all"
 # Frame rate while wipe/effects/countdown animations are active (15..=120)
 fps_active = 60
 # Active style name or preset (e.g. "builtin:default", "builtin:dark", "builtin:aurora", "builtin:minimal")
@@ -1334,6 +1349,36 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
     }
 
     #[test]
+    fn loads_annotation_filter_and_warns_on_unknown_values() {
+        for (name, expected) in [
+            ("all", AnnotationFilter::All),
+            ("translation", AnnotationFilter::Translation),
+            ("romanization", AnnotationFilter::Romanization),
+            ("off", AnnotationFilter::Off),
+        ] {
+            let path = temp_file(
+                &format!("ui-annotations-{name}"),
+                &format!("[ui]\nannotations = \"{name}\"\n"),
+            );
+            let outcome = RuntimeConfig::resolve(&path, Vec::new(), &args(&[]));
+            assert_eq!(outcome.config.annotation_filter, expected, "{name}");
+            assert!(outcome.warnings.is_empty(), "{name}");
+            fs::remove_file(path).unwrap();
+        }
+
+        let path = temp_file("ui-annotations-invalid", "[ui]\nannotations = \"both\"\n");
+        let outcome = RuntimeConfig::resolve(&path, Vec::new(), &args(&[]));
+        assert_eq!(outcome.config.annotation_filter, AnnotationFilter::All);
+        assert!(
+            outcome
+                .warnings
+                .iter()
+                .any(|warning| warning.contains("ui.annotations") && warning.contains("both"))
+        );
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn warns_on_unknown_cylinder_speed_and_keeps_constant() {
         let path = temp_file(
             "ui-cylinder-speed-invalid",
@@ -1383,6 +1428,7 @@ allowed_origins = ["http://localhost", "chrome-extension://*", "moz-extension://
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("[ui.cylinder]"));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("[ui.canvas3d]"));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("annotations = \"auto\""));
+        assert!(DEFAULT_CONFIG_TEMPLATE.contains("annotations = \"all\""));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("speed = \"constant\""));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("display_mode = \"normal\""));
         assert!(DEFAULT_CONFIG_TEMPLATE.contains("lrcred"));

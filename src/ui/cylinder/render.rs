@@ -236,7 +236,9 @@ fn collect_annotations(
             if rows.len() >= CYLINDER_MAX_ANNOTATIONS {
                 break;
             }
-            if annotation.kind == AnnotationKind::Background {
+            if annotation.kind == AnnotationKind::Background
+                || !state.annotation_filter.keeps(annotation.kind)
+            {
                 continue;
             }
             rows.push(AnnotationRow {
@@ -569,7 +571,7 @@ mod tests {
     use super::*;
     use crate::compiler::timeline::{CompiledTimeline, TimelineContext};
     use crate::core::clock::PlaybackStatus;
-    use crate::core::model::{Annotation, LyricLine, SyncGranularity};
+    use crate::core::model::{Annotation, AnnotationFilter, LyricLine, SyncGranularity};
     use crate::style::{StyleProfile, color::ColorCapability};
     use crate::ui::{DisplayMode, UiState};
 
@@ -1229,6 +1231,44 @@ mod tests {
         assert_eq!(rows.len(), CYLINDER_MAX_ANNOTATIONS);
         assert_eq!(rows[0].text, "one");
         assert_eq!(rows[1].text, "two");
+    }
+
+    #[test]
+    fn annotation_filter_drops_the_matching_kind() {
+        let mut line = lyric_line(0, 4_000, "main");
+        line.annotations = vec![
+            Annotation {
+                kind: crate::core::model::AnnotationKind::Translation,
+                text: "translated".to_string(),
+            },
+            Annotation {
+                kind: crate::core::model::AnnotationKind::Romanization,
+                text: "romaji".to_string(),
+            },
+        ];
+        let source = track(vec![line]);
+        let timeline = CompiledTimeline::compile(&source, TimelineContext::default());
+        let area = Rect::new(0, 0, 80, 24);
+
+        for (filter, expected) in [
+            (AnnotationFilter::All, vec!["translated", "romaji"]),
+            (AnnotationFilter::Translation, vec!["translated"]),
+            (AnnotationFilter::Romanization, vec!["romaji"]),
+            (AnnotationFilter::Off, Vec::new()),
+        ] {
+            let mut state = annotated_state(CylinderAnnotationMode::Show, true);
+            state.annotation_filter = filter;
+            let rows = collect_annotations(
+                &state,
+                &annotation_cursor(Some(0)),
+                &timeline,
+                &source,
+                area,
+                1,
+            );
+            let texts = rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>();
+            assert_eq!(texts, expected, "{filter:?}");
+        }
     }
 
     #[test]

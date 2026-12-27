@@ -6,6 +6,7 @@ use toml_edit::{DocumentMut, Item, Table, Value, value};
 
 use crate::config::StatusBarMode;
 
+use crate::core::model::AnnotationFilter;
 use crate::ui::DisplayMode;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +16,7 @@ pub struct UiPrefs {
     pub status_bar: StatusBarMode,
     pub display_mode: DisplayMode,
     pub word_highlight: bool,
+    pub annotation_filter: AnnotationFilter,
     pub cylinder_speed_pct: u16,
     pub canvas3d_speed_pct: u16,
     pub canvas3d_tilt_deg: u16,
@@ -75,6 +77,11 @@ pub fn save_ui_prefs(path: &Path, prefs: UiPrefs) -> Result<(), PrefsError> {
     set_value(ui, "status_bar", prefs.status_bar.as_str());
     set_value(ui, "display_mode", prefs.display_mode.as_str());
     set_value(ui, "word_highlight", prefs.word_highlight);
+    // 0.5.0 discards a config with any key it does not know, so `all` stays
+    // implicit and only a non-default filter is written.
+    if prefs.annotation_filter != AnnotationFilter::All || ui.get("annotations").is_some() {
+        set_value(ui, "annotations", prefs.annotation_filter.as_str());
+    }
 
     if ui
         .get("cylinder")
@@ -240,6 +247,7 @@ mod tests {
             status_bar: StatusBarMode::Top,
             display_mode: DisplayMode::Block,
             word_highlight: false,
+            annotation_filter: AnnotationFilter::Translation,
             cylinder_speed_pct: 100,
             canvas3d_speed_pct: 100,
             canvas3d_tilt_deg: crate::ui::canvas3d::CANVAS3D_DEFAULT_TILT_DEG,
@@ -281,6 +289,7 @@ mod tests {
         assert!(saved.contains("status_bar = \"top\""));
         assert!(saved.contains("display_mode = \"block\""));
         assert!(saved.contains("word_highlight = false"));
+        assert!(saved.contains("annotations = \"translation\""));
 
         fs::remove_dir_all(dir).unwrap();
     }

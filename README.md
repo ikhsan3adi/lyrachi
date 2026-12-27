@@ -59,6 +59,7 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Long instrumental gaps get an instrumental marker instead of dead space.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
 - Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
+- Translation and romanization rows you can cycle at runtime with `a`.
 - Headless mode: `lyrachi pipe` streams the current line to status bars like waybar, and `lyrachi status --json` reports player and lyric state for scripts.
 
 ## Media players
