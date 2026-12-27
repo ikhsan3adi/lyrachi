@@ -12,10 +12,18 @@ const MUSIC_NOTE_BEAMED: [u8; 8] = [
     0b00111100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00100100, 0b00110110, 0b00111111,
 ];
 
+const ELLIPSIS: [u8; 8] = [
+    0, 0, 0, 0, 0, 0, 0b00101010, 0b00101010,
+];
+
 pub fn source_bitmap(ch: char) -> Option<[u8; 8]> {
     match ch {
         '♪' => Some(MUSIC_NOTE_SINGLE),
         '♫' => Some(MUSIC_NOTE_BEAMED),
+        '…' => Some(ELLIPSIS),
+        '\u{2018}' | '\u{2019}' | '\u{201a}' | '\u{2032}' => source_bitmap('\''),
+        '\u{201c}' | '\u{201d}' | '\u{201e}' | '\u{2033}' => source_bitmap('"'),
+        '\u{2010}'..='\u{2015}' => source_bitmap('-'),
         _ => BASIC_FONTS
             .get(ch)
             .or_else(|| LATIN_FONTS.get(ch))
@@ -63,6 +71,29 @@ mod tests {
         assert!(source_bitmap('♫').is_some());
         assert!(source_bitmap('世').is_none());
         assert!(source_bitmap('👩').is_none());
+    }
+
+    #[test]
+    fn source_bitmap_maps_typographic_punctuation() {
+        for (ch, ascii) in [
+            ('\u{2018}', '\''),
+            ('\u{2019}', '\''),
+            ('\u{201a}', '\''),
+            ('\u{2032}', '\''),
+            ('\u{201c}', '"'),
+            ('\u{201d}', '"'),
+            ('\u{201e}', '"'),
+            ('\u{2033}', '"'),
+            ('\u{2010}', '-'),
+            ('\u{2011}', '-'),
+            ('\u{2012}', '-'),
+            ('\u{2013}', '-'),
+            ('\u{2014}', '-'),
+            ('\u{2015}', '-'),
+        ] {
+            assert_eq!(source_bitmap(ch), source_bitmap(ascii), "{ch:?}");
+        }
+        assert!(source_bitmap('…').is_some());
     }
 
     #[test]
