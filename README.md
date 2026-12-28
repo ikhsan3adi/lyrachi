@@ -40,7 +40,7 @@ It listens to your media player through standard interfaces, resolves lyrics fro
 
 ## Preview
 
-All five display modes, recorded against a local demo track in a 120x40 terminal.
+All five display modes, recorded against a local demo track in a 127x40 terminal.
 The same lyric line is used throughout so the rendering differences are the only thing that changes.
 
 |  **normal** ![normal mode](art/modes/normal.gif)   |                    Lyrachi Preview                    |     **block** ![block mode](art/modes/block.gif)      |
@@ -53,8 +53,8 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 ## What it does
 
 - Five display modes: a scrolling lyric view, a block view, a kinetic view, a 2.5D rotating cylinder, and a 3D perspective crawl. Cycle with `m`.
-- Word-level karaoke highlighting when the lyric source carries word or syllable timing, with a wipe sweep on the active word.
-- Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals, each with its own styling.
+- Word-level karaoke highlighting when the lyric source carries word or syllable timing. A style can set `[highlight] mode = "wipe"` for a sweep across the active word.
+- Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals.
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
@@ -147,13 +147,13 @@ search input, and the help overlay, lives in
 Lyrachi can report lyrics without starting the TUI, which makes it usable from scripts and status bars:
 
 - `lyrachi status` prints a snapshot of the active player, playback state, and lyric resolution (source, tier, confidence). `--json` emits the same snapshot as a single JSON object.
-- `lyrachi pipe` streams the current lyric line, printing a new frame only when the line changes. This is the mode for status bar integrations such as waybar or polybar:
+- `lyrachi pipe` streams the current lyric line, printing a new frame only when the line changes (in JSON, also when the playback state or backend changes). This is the mode for status bar integrations such as waybar or polybar:
   - `--format plain` (default) prints the lyric text.
   - `--format json` prints `{"text", "alt", "class", "progress", "backend"}`, shaped for waybar's custom module.
   - `--max-width N` truncates output to a display width.
 - `lyrachi --dump-events` prints raw media events, each prefixed with a monotonic timestamp in seconds, for debugging backend integrations.
 
-All flags work after a subcommand, for example `lyrachi pipe --offline`.
+`--offline`, `--no-cache`, `--config`, and `--log-file` work after a subcommand, for example `lyrachi pipe --offline`. Put `--player`, `--local-dir`, `--offset-ms`, and `--lookahead-ms` before it: `lyrachi --player spotify pipe`.
 Set `LYRACHI_LOG=<filter>` to control log verbosity, and `--log-file <path>` to write logs somewhere other than the default state directory.
 
 ## Terminal recommendations
@@ -211,7 +211,7 @@ Four builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, 
 
 - **macOS**: runtime verification of the MediaRemote and AppleScript backends on real hardware.
 
-After that, the visual era: full bitmap font coverage for CJK and other scripts in the block and cylinder modes, broader visual and UI polish, more built-in color schemes, and album artwork with dynamic accent colors.
+After that, the visual era: broader visual and UI polish, more built-in color schemes, album artwork with dynamic accent colors, and big-text glyphs for more scripts such as Arabic and Thai.
 A spectrum visualizer and beat-synced animation are planned further out.
 
 ## Credits
