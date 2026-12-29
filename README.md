@@ -196,7 +196,7 @@ The `--config <path>` flag moves the config file anywhere; the styles directory 
 `lyrachi paths` prints the real resolved locations on your machine.
 
 Styles are TOML profiles in the `styles/` directory next to your config file, with `extends` inheritance and hot reload.
-Four builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, and `builtin:minimal`.
+Eight builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, `builtin:minimal`, `builtin:catppuccin-mocha`, `builtin:catppuccin-latte`, `builtin:dracula`, and `builtin:material`. Press `S` to cycle through them.
 
 ## Limitations
 
@@ -225,6 +225,7 @@ A spectrum visualizer and beat-synced animation are planned further out.
 - The lrc.red provider uses the public [lrc.red](https://lrc.red) API. lrc.red asks apps that use it to credit the service and link back to it.
 - Built with ratatui, crossterm, tachyonfx, zbus, the `windows` crate, rusqlite, notify, toml_edit, glam, and font8x8, among the dependencies listed in [Cargo.toml](Cargo.toml).
 - Big-text glyphs beyond font8x8 come from [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) by TakWolf (OFL-1.1), which builds on Misaki, Galmuri, MisekiBitmap and BoutiqueBitmap7x7. Their licenses ship in `assets/licenses/`.
+- Color presets use the palettes of [Catppuccin](https://catppuccin.com) and [Dracula](https://draculatheme.com), and Material Design blue-gray tones.
 
 ## License
 

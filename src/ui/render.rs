@@ -680,6 +680,54 @@ mod tests {
     }
 
     #[test]
+    fn presets_with_a_background_never_leave_text_in_the_terminal_color() {
+        for name in BUILTIN_PRESETS {
+            let profile = StyleProfile::builtin(name, 80).unwrap();
+            let resolved = profile.resolve(*name, ColorCapability::TrueColor, None);
+            if resolved.bg.is_none() {
+                continue;
+            }
+            let mut state = UiState::new();
+            state.resize(80, 24);
+            state.playback = PlaybackStatus::Playing;
+            state.track = Some(crate::media::TrackMeta {
+                title: "Song Title".to_string(),
+                artist: "Artist".to_string(),
+                album: None,
+                duration_ms: Some(10_000),
+                track_id: None,
+                url: None,
+            });
+            state.set_resolved_style(resolved);
+            state.set_lyrics(sample_track());
+
+            let check = |state: &UiState, screen: &str| {
+                let mut terminal = Terminal::new(TestBackend::new(80, 24)).unwrap();
+                terminal.draw(|frame| render(frame, state, 2_200)).unwrap();
+                for cell in terminal.backend().buffer().content() {
+                    assert!(
+                        cell.symbol().trim().is_empty() || cell.fg != Color::Reset,
+                        "{name} {screen}: `{}` uses the terminal color",
+                        cell.symbol()
+                    );
+                }
+            };
+
+            check(&state, "lyrics");
+            state.open_help();
+            check(&state, "help");
+            state.close_modal();
+            state.open_sync_picker(2_200).unwrap();
+            check(&state, "line list");
+            state.close_modal();
+            state.open_context_menu();
+            check(&state, "context menu");
+            state.open_search_input("Artist".to_string(), "Song Title".to_string());
+            check(&state, "search");
+        }
+    }
+
+    #[test]
     fn header_override_precedence_and_inline_annotations() {
         let mut minimal = StyleProfile::builtin("builtin:minimal", 80).unwrap();
         minimal.annotations.position = AnnotationPosition::Inline;

@@ -138,7 +138,7 @@ connects to. Disabled by default.
 | `word_highlight` | boolean     | `true`              | Word-level karaoke highlighting when the lyric source carries word timing.                                                                                                                                     |
 | `annotations`    | string      | `"all"`             | Translation and romanization rows: `"all"`, `"translation"`, `"romanization"`, or `"off"`. Background and secondary vocals always stay. Unknown values warn and keep `"all"`. Cycle at runtime with `a`.       |
 | `fps_active`     | integer     | `60`                | 15..=120. Frame rate while wipe, effect, or countdown animations are running; idle rendering wakes at most about once per second.                                                                              |
-| `style`          | string      | `"builtin:default"` | Active style profile: a builtin preset (`builtin:default`, `builtin:dark`, `builtin:aurora`, `builtin:minimal`) or the name of a `.toml` file in the styles directory. Empty values warn and keep the default. |
+| `style`          | string      | `"builtin:default"` | Active style profile: a builtin preset (`builtin:default`, `builtin:dark`, `builtin:aurora`, `builtin:minimal`, `builtin:catppuccin-mocha`, `builtin:catppuccin-latte`, `builtin:dracula`, `builtin:material`) or the name of a `.toml` file in the styles directory. Empty values warn and keep the default. |
 
 ### `[ui.cylinder]`
 

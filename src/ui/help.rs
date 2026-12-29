@@ -140,11 +140,7 @@ pub fn render(frame: &mut Frame, area: Rect, state: &UiState) {
         .inactive_fg
         .or(state.style.active_fg)
         .unwrap_or(Color::Gray);
-    let content_style = if let Some(surface) = state.style.surface {
-        Style::default().bg(surface)
-    } else {
-        Style::default()
-    };
+    let content_style = state.style.surface_style();
 
     let popup = centered_rect(area, layout.width, layout.height);
     frame.render_widget(Clear, popup);
