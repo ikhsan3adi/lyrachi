@@ -358,7 +358,7 @@ async fn run_composite_arbiter(
                     }
                 }
 
-                let new_winner = select_winner(&states);
+                let new_winner = select_winner(&states, current_winner);
 
                 if new_winner != current_winner {
                     current_winner = new_winner;
@@ -396,7 +396,7 @@ async fn run_composite_arbiter(
     }
 }
 
-fn select_winner(states: &[BackendPlayerState]) -> Option<usize> {
+fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Option<usize> {
     let mut best: Option<(usize, &BackendPlayerState)> = None;
 
     for (idx, state) in states.iter().enumerate() {
@@ -433,7 +433,15 @@ fn select_winner(states: &[BackendPlayerState]) -> Option<usize> {
         }
     }
 
-    best.map(|(idx, _)| idx)
+    let (best_idx, best_state) = best?;
+    // Same rule as the MPRIS arbiter: a pause must not hand over to another
+    // paused player.
+    let keeps_current = |idx: &usize| {
+        states[*idx].player.is_some()
+            && best_state.playback != PlaybackStatus::Playing
+            && states[*idx].playback == best_state.playback
+    };
+    Some(current.filter(keeps_current).unwrap_or(best_idx))
 }
 
 fn playback_rank(status: PlaybackStatus) -> u8 {
@@ -476,6 +484,34 @@ mod tests {
             track_id: None,
             url: None,
         }
+    }
+
+    #[test]
+    fn a_paused_winner_is_kept_until_another_backend_plays() {
+        let now = Instant::now();
+        let state = |backend, playback| BackendPlayerState {
+            player: Some(PlayerSnapshot {
+                id: "player".to_string(),
+                kind: PlayerKind::Native,
+                backend,
+            }),
+            playback,
+            ..BackendPlayerState::new(backend, now)
+        };
+        let mut states = [
+            state(BackendKind::Mpris, PlaybackStatus::Paused),
+            state(BackendKind::Mpd, PlaybackStatus::Paused),
+        ];
+
+        assert_eq!(select_winner(&states, None), Some(0));
+        assert_eq!(select_winner(&states, Some(1)), Some(1));
+
+        states[0].playback = PlaybackStatus::Playing;
+        assert_eq!(select_winner(&states, Some(1)), Some(0));
+
+        states[0].playback = PlaybackStatus::Paused;
+        states[1].player = None;
+        assert_eq!(select_winner(&states, Some(1)), Some(0));
     }
 
     #[tokio::test]
