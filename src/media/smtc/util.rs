@@ -1,7 +1,7 @@
 //! Pure mapping helpers for the SMTC backend. Kept free of the `windows`
 //! crate so their tests run on every platform.
 
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::core::clock::PlaybackStatus;
 
@@ -203,6 +203,123 @@ pub fn select_exact<'a>(
         .into_iter()
         .filter(|candidate| candidate.id == aumid)
         .min_by(|left, right| compare_candidates(left, right))
+}
+
+/// A published position accepted as confirmation of a seek may be off by
+/// this much.
+pub const SEEK_CONFIRM_TOLERANCE_MS: u64 = 1_500;
+
+/// How long a seek waits for the player to publish its new position. Native
+/// players push their timeline only every ~3 seconds, so this is wider than
+/// the two-second window that suffices for continuously updating players.
+pub const SEEK_PENDING_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Extrapolate a published position across `age` of playback. Paused and
+/// stopped positions stay where they were published.
+pub fn extrapolate_position(
+    position_ms: u64,
+    age: Duration,
+    status: PlaybackStatus,
+    rate: f64,
+) -> u64 {
+    if status != PlaybackStatus::Playing {
+        return position_ms;
+    }
+    let advance_ms = age.as_secs_f64() * safe_rate(rate) * 1_000.0;
+    position_ms.saturating_add(advance_ms.round() as u64)
+}
+
+/// Target for a relative seek, or `None` when the key would land at or
+/// before the start of the song. SMTC has no relative seek, and a target of
+/// zero is indistinguishable from an unreported timeline.
+pub fn relative_seek_target(current_ms: u64, delta_ms: i64) -> Option<u64> {
+    let target = i64::try_from(current_ms)
+        .unwrap_or(i64::MAX)
+        .saturating_add(delta_ms);
+    (target > 0).then_some(target as u64)
+}
+
+/// Clamp a seek target into the player's advertised range. Zero or absent
+/// bounds count as unreported and are ignored; the duration is the fallback
+/// upper bound when the player does not report a max seek time.
+pub fn clamp_seek_target(
+    target_ms: u64,
+    min_ms: Option<u64>,
+    max_ms: Option<u64>,
+    duration_ms: Option<u64>,
+) -> u64 {
+    let mut target = target_ms;
+    if let Some(min) = min_ms.filter(|min| *min > 0) {
+        target = target.max(min);
+    }
+    if let Some(max) = max_ms.filter(|max| *max > 0).or(duration_ms) {
+        target = target.min(max);
+    }
+    target
+}
+
+/// A seek sent to the player that is waiting for the published timeline to
+/// confirm it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingSeek {
+    pub player_id: String,
+    pub target_ms: u64,
+    /// The published timeline position when the command was issued. A sample
+    /// still showing this value is the old pre-seek publish.
+    pub baseline_ms: u64,
+    pub requested_at: Instant,
+    pub playing: bool,
+    pub rate: f64,
+}
+
+impl PendingSeek {
+    /// Where the player should be at `now` if it accepted the seek.
+    pub fn expected_position(&self, now: Instant) -> u64 {
+        let status = if self.playing {
+            PlaybackStatus::Playing
+        } else {
+            PlaybackStatus::Paused
+        };
+        extrapolate_position(
+            self.target_ms,
+            now.saturating_duration_since(self.requested_at),
+            status,
+            self.rate,
+        )
+    }
+
+    /// Whether the seek has waited past [`SEEK_PENDING_TIMEOUT`] without
+    /// confirmation.
+    pub fn is_expired(&self, now: Instant) -> bool {
+        now.saturating_duration_since(self.requested_at) >= SEEK_PENDING_TIMEOUT
+    }
+}
+
+/// What a published position says about a pending seek.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SeekDecision {
+    /// Keep showing the expected position; the timeline has not moved yet.
+    Wait,
+    /// The player published the expected position: clear the pending seek.
+    Confirmed,
+    /// The player never confirmed in time: drop the pending seek and trust it.
+    Expired,
+}
+
+/// Decide whether a published position confirms a pending seek. A sample
+/// repeating the pre-seek baseline is never fresh, even if it happens to
+/// fall inside the tolerance; once the timeout passes the player is trusted
+/// again.
+pub fn check_pending_seek(pending: &PendingSeek, now: Instant, sample_ms: u64) -> SeekDecision {
+    let expected = pending.expected_position(now);
+    if sample_ms != pending.baseline_ms && sample_ms.abs_diff(expected) <= SEEK_CONFIRM_TOLERANCE_MS
+    {
+        return SeekDecision::Confirmed;
+    }
+    if pending.is_expired(now) {
+        return SeekDecision::Expired;
+    }
+    SeekDecision::Wait
 }
 
 /// How to carry out `Space` against a player.
@@ -573,5 +690,116 @@ mod tests {
             play_pause_action(Some(false), None, None, playing),
             Some(PlayPauseAction::Pause)
         );
+    }
+
+    fn pending(target_ms: u64, baseline_ms: u64, at: Instant, playing: bool) -> PendingSeek {
+        PendingSeek {
+            player_id: "player".to_string(),
+            target_ms,
+            baseline_ms,
+            requested_at: at,
+            playing,
+            rate: 1.0,
+        }
+    }
+
+    #[test]
+    fn extrapolates_only_while_playing() {
+        let age = Duration::from_millis(500);
+        assert_eq!(
+            extrapolate_position(10_000, age, PlaybackStatus::Playing, 1.0),
+            10_500
+        );
+        assert_eq!(
+            extrapolate_position(10_000, age, PlaybackStatus::Playing, 2.0),
+            11_000
+        );
+        assert_eq!(
+            extrapolate_position(10_000, age, PlaybackStatus::Paused, 2.0),
+            10_000
+        );
+        assert_eq!(
+            extrapolate_position(10_000, age, PlaybackStatus::Stopped, 2.0),
+            10_000
+        );
+        // A bogus rate falls back to 1.0.
+        assert_eq!(
+            extrapolate_position(10_000, age, PlaybackStatus::Playing, 0.0),
+            10_500
+        );
+    }
+
+    #[test]
+    fn relative_seek_refuses_to_jump_to_the_start() {
+        assert_eq!(relative_seek_target(10_000, 5_000), Some(15_000));
+        assert_eq!(relative_seek_target(10_000, -5_000), Some(5_000));
+        assert_eq!(relative_seek_target(5_000, -5_000), None);
+        assert_eq!(relative_seek_target(3_000, -5_000), None);
+        assert_eq!(relative_seek_target(0, 5_000), Some(5_000));
+        assert_eq!(relative_seek_target(u64::MAX, 5_000), Some(i64::MAX as u64));
+    }
+
+    #[test]
+    fn clamps_the_target_to_the_advertised_seek_range() {
+        assert_eq!(
+            clamp_seek_target(250_000, Some(0), Some(200_000), Some(210_000)),
+            200_000
+        );
+        assert_eq!(
+            clamp_seek_target(1_000, Some(5_000), Some(200_000), Some(210_000)),
+            5_000
+        );
+        // Unreported (zero) max seeks fall back to the track duration.
+        assert_eq!(
+            clamp_seek_target(250_000, Some(0), Some(0), Some(180_000)),
+            180_000
+        );
+        // No upper bound at all leaves the target alone.
+        assert_eq!(clamp_seek_target(250_000, None, None, None), 250_000);
+        assert_eq!(clamp_seek_target(15_000, Some(0), Some(0), None), 15_000);
+    }
+
+    #[test]
+    fn a_pending_seek_confirms_only_on_a_fresh_sample_near_the_target() {
+        let base = Instant::now();
+        let at = |ms| base + Duration::from_millis(ms);
+        let seek = pending(15_000, 10_000, base, true);
+
+        // The old frozen sample repeats: skip it until the push arrives.
+        assert_eq!(
+            check_pending_seek(&seek, at(500), 10_000),
+            SeekDecision::Wait
+        );
+        // A fresh push near where playback should be confirms the seek.
+        assert_eq!(
+            check_pending_seek(&seek, at(500), 15_600),
+            SeekDecision::Confirmed
+        );
+        // A fresh push far from the expected position is not confirmation.
+        assert_eq!(
+            check_pending_seek(&seek, at(500), 30_000),
+            SeekDecision::Wait
+        );
+        // After the timeout the player is trusted again.
+        assert_eq!(
+            check_pending_seek(&seek, at(5_000), 10_000),
+            SeekDecision::Expired
+        );
+
+        // A repeated baseline never confirms, even when the target is close
+        // enough for the old sample to fall inside the tolerance.
+        let nearby = pending(11_000, 10_000, base, true);
+        assert_eq!(
+            check_pending_seek(&nearby, at(100), 10_000),
+            SeekDecision::Wait
+        );
+
+        // A paused seek expects the target frozen.
+        let paused = pending(15_000, 10_000, base, false);
+        assert_eq!(
+            check_pending_seek(&paused, at(4_000), 15_200),
+            SeekDecision::Confirmed
+        );
+        assert_eq!(paused.expected_position(at(4_000)), 15_000);
     }
 }

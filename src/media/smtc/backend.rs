@@ -37,17 +37,54 @@ const TURBO_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How long the monitor keeps the fast poll interval after a command.
 const WAKE_WINDOW: Duration = Duration::from_secs(2);
 
+/// Latest position the monitor believes for the followed player.
+#[derive(Debug, Clone)]
+pub(super) struct LivePosition {
+    pub(super) player_id: String,
+    pub(super) position_ms: u64,
+    pub(super) sampled_at: Instant,
+    pub(super) playback: PlaybackStatus,
+    pub(super) rate: f64,
+}
+
 /// State shared between the long-lived monitor thread and the short-lived
 /// command threads. Off the render path, so a plain mutex is enough.
 #[derive(Debug, Default)]
 pub(super) struct SharedState {
     wake: Option<mpsc::Sender<()>>,
     turbo_until: Option<Instant>,
+    pub(super) pending_seek: Option<util::PendingSeek>,
+    live: Option<LivePosition>,
 }
 
 impl SharedState {
     fn turbo_active(&self, now: Instant) -> bool {
-        self.turbo_until.is_some_and(|until| now < until)
+        let pending_active = self
+            .pending_seek
+            .as_ref()
+            .is_some_and(|pending| !pending.is_expired(now));
+        self.turbo_until.is_some_and(|until| now < until) || pending_active
+    }
+
+    pub(super) fn pending_for(&self, player_id: &str) -> Option<&util::PendingSeek> {
+        self.pending_seek
+            .as_ref()
+            .filter(|pending| pending.player_id == player_id)
+    }
+
+    pub(super) fn active_pending_for(
+        &self,
+        player_id: &str,
+        now: Instant,
+    ) -> Option<&util::PendingSeek> {
+        self.pending_for(player_id)
+            .filter(|pending| !pending.is_expired(now))
+    }
+
+    pub(super) fn live_for(&self, player_id: &str) -> Option<&LivePosition> {
+        self.live
+            .as_ref()
+            .filter(|live| live.player_id == player_id)
     }
 }
 
@@ -99,6 +136,13 @@ impl MediaBackend for SmtcBackend {
         command: &'a PlayerCommand,
     ) -> BoxFuture<'a, Result<(), ControlError>> {
         Box::pin(control::control(player, command, self.shared.clone()))
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(control::position_after_seek(player, self.shared.clone()))
     }
 }
 
@@ -335,13 +379,13 @@ pub(super) fn read_playback(session: &SmtcSession) -> (RawPlaybackStatus, f64) {
         })
 }
 
-struct TimelineSample {
-    position_ms: u64,
-    duration_ms: Option<u64>,
-    sample_age: Option<Duration>,
+pub(super) struct TimelineSample {
+    pub(super) position_ms: u64,
+    pub(super) duration_ms: Option<u64>,
+    pub(super) sample_age: Option<Duration>,
 }
 
-fn read_timeline(session: &SmtcSession) -> Option<TimelineSample> {
+pub(super) fn read_timeline(session: &SmtcSession) -> Option<TimelineSample> {
     let timeline = session.GetTimelineProperties().ok()?;
     let position_ms = util::ticks_to_ms(timeline.Position().ok()?.Duration);
     let duration_ms = {
@@ -361,13 +405,13 @@ fn read_timeline(session: &SmtcSession) -> Option<TimelineSample> {
     })
 }
 
-enum TrackRead {
+pub(super) enum TrackRead {
     Track(TrackMeta),
     Empty,
     Unavailable,
 }
 
-fn read_track(session: &SmtcSession, duration_ms: Option<u64>) -> TrackRead {
+pub(super) fn read_track(session: &SmtcSession, duration_ms: Option<u64>) -> TrackRead {
     let Some(properties) = media_properties_with_timeout(session) else {
         return TrackRead::Unavailable;
     };
@@ -499,6 +543,11 @@ impl MonitorState {
         // player runs at a different speed.
         self.previous.rate = rate;
         self.shared = shared;
+        // The shared position and any pending seek belonged to the player
+        // that just went away.
+        let mut shared = lock_shared(&self.shared);
+        shared.live = None;
+        shared.pending_seek = None;
     }
 }
 
@@ -512,8 +561,9 @@ const CONFIRM_WINDOW_MS: u64 = 1_500;
 
 /// Gate a playing-position sample against backward glitches. Returns the
 /// position to emit, or `None` when the sample is held for confirmation.
-fn accept_position(state: &mut MonitorState, position: u64, track_changed: bool) -> Option<u64> {
-    if track_changed || position + BACKWARD_JUMP_MS >= state.last_position_ms {
+/// `bypass` is true for a track change or a seek we requested ourselves.
+fn accept_position(state: &mut MonitorState, position: u64, bypass: bool) -> Option<u64> {
+    if bypass || position + BACKWARD_JUMP_MS >= state.last_position_ms {
         state.held_position = None;
         return Some(position);
     }
@@ -681,11 +731,60 @@ fn apply_poll(
         }
     }
 
+    let player_id = state.player.as_ref().map(|player| player.id.clone());
+    let observed_pending = player_id
+        .as_ref()
+        .and_then(|id| lock_shared(&state.shared).pending_for(id).cloned());
+    let mut clear_pending = false;
+    let pending = if track_changed {
+        // The seek target belonged to the previous song.
+        clear_pending = observed_pending.is_some();
+        None
+    } else {
+        observed_pending.clone()
+    };
+
+    // While a seek is waiting for the player to publish it, ignore the stale
+    // pre-seek samples and keep showing where the seek should have landed.
+    let mut bypass_guard = track_changed;
+    let mut synthetic = None;
+    if let Some(pending) = pending.as_ref() {
+        match timeline {
+            Some(sample) => match util::check_pending_seek(pending, now, sample.position_ms) {
+                util::SeekDecision::Confirmed => {
+                    // Our own seek, or the player gave up on it: trust the
+                    // published sample even when it jumps backward.
+                    bypass_guard = true;
+                    clear_pending = true;
+                }
+                util::SeekDecision::Expired => {
+                    bypass_guard = true;
+                    clear_pending = true;
+                }
+                util::SeekDecision::Wait => {
+                    synthetic = Some(pending.expected_position(now));
+                }
+            },
+            None => {
+                if pending.is_expired(now) {
+                    bypass_guard = true;
+                    clear_pending = true;
+                } else {
+                    synthetic = Some(pending.expected_position(now));
+                }
+            }
+        }
+    }
+
     // Gate the position sample once per tick; both the transition anchor and
     // the periodic poll consume the same verdict. A held sample falls back to
     // the last accepted position so `diff` sees a stale poll, not a seek.
-    let accepted =
-        timeline.and_then(|timeline| accept_position(state, timeline.position_ms, track_changed));
+    let accepted = if synthetic.is_some() {
+        state.held_position = None;
+        synthetic
+    } else {
+        timeline.and_then(|timeline| accept_position(state, timeline.position_ms, bypass_guard))
+    };
     let position_ms = accepted.unwrap_or(state.last_position_ms);
     if let Some(position) = accepted {
         state.last_position_ms = position;
@@ -717,20 +816,55 @@ fn apply_poll(
     }
 
     if status == PlaybackStatus::Playing
-        && let (Some(timeline), Some(position)) = (timeline, accepted)
+        && let Some(position) = accepted
     {
+        let sample_age = if synthetic.is_some() {
+            None
+        } else {
+            timeline.and_then(|timeline| timeline.sample_age)
+        };
         send(
             tx,
             MediaEvent::PositionPoll {
                 pos_ms: position,
                 rtt,
-                sample_age: timeline.sample_age,
+                sample_age,
             },
         )?;
     }
 
     state.previous = next;
     state.status = Some(status);
+
+    {
+        let mut shared = lock_shared(&state.shared);
+        if clear_pending
+            && let Some(seen) = observed_pending.as_ref()
+            && shared.pending_seek.as_ref() == Some(seen)
+        {
+            shared.pending_seek = None;
+        }
+        // A pending seek for a player other than the followed one is never
+        // consumed by `apply_poll`; drop it once it expires.
+        if shared
+            .pending_seek
+            .as_ref()
+            .is_some_and(|pending| pending.is_expired(now))
+        {
+            shared.pending_seek = None;
+        }
+        if synthetic.is_none()
+            && let Some(player_id) = player_id
+        {
+            shared.live = Some(LivePosition {
+                player_id,
+                position_ms,
+                sampled_at,
+                playback: status,
+                rate,
+            });
+        }
+    }
 
     Some(match status {
         PlaybackStatus::Playing => PLAYING_POLL_INTERVAL,
@@ -767,7 +901,7 @@ fn collect_snapshot(filter: Option<&str>) -> Result<MediaSnapshot, MediaError> {
 }
 
 /// Seekable range advertised by the session's timeline, in milliseconds.
-fn seek_range(session: &SmtcSession) -> (Option<u64>, Option<u64>) {
+pub(super) fn seek_range(session: &SmtcSession) -> (Option<u64>, Option<u64>) {
     let Ok(timeline) = session.GetTimelineProperties() else {
         return (None, None);
     };
@@ -958,6 +1092,21 @@ mod tests {
             events.push(event);
         }
         events
+    }
+
+    fn pending_seek(target_ms: u64, baseline_ms: u64, at: Instant) -> util::PendingSeek {
+        util::PendingSeek {
+            player_id: "player".to_string(),
+            target_ms,
+            baseline_ms,
+            requested_at: at,
+            playing: true,
+            rate: 1.0,
+        }
+    }
+
+    fn arm_pending(state: &mut MonitorState, pending: util::PendingSeek) {
+        lock_shared(&state.shared).pending_seek = Some(pending);
     }
 
     #[test]
@@ -1305,5 +1454,170 @@ mod tests {
             events[3],
             MediaEvent::PositionPoll { pos_ms: 25_000, .. }
         ));
+    }
+
+    #[test]
+    fn a_pending_seek_skips_the_old_position_and_shows_the_target() {
+        let base = Instant::now();
+        let mut state = settled_monitor(10_000, base);
+        let pending = pending_seek(3_000, 10_000, base);
+        arm_pending(&mut state, pending.clone());
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        // The player still publishes its frozen pre-seek position. The
+        // backward seek passes the guard immediately and the expected
+        // position moves with the clock.
+        apply_poll(
+            &mut state,
+            Some(&timeline(10_000)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            at(base, 500),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 2, "seek plus poll: {events:?}");
+        assert!(matches!(events[0], MediaEvent::Seeked { pos_ms: 3_500 }));
+        assert!(matches!(
+            events[1],
+            MediaEvent::PositionPoll {
+                pos_ms: 3_500,
+                sample_age: None,
+                ..
+            }
+        ));
+
+        apply_poll(
+            &mut state,
+            Some(&timeline(10_000)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            at(base, 1_000),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 1, "poll only: {events:?}");
+        assert!(matches!(
+            events[0],
+            MediaEvent::PositionPoll { pos_ms: 4_000, .. }
+        ));
+        assert_eq!(
+            lock_shared(&state.shared).pending_seek.as_ref(),
+            Some(&pending),
+            "a repeated pre-seek sample does not confirm the seek"
+        );
+    }
+
+    #[test]
+    fn a_fresh_push_confirms_the_pending_seek() {
+        let base = Instant::now();
+        let mut state = settled_monitor(10_000, base);
+        let pending = pending_seek(3_000, 10_000, base);
+        arm_pending(&mut state, pending);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        // Three seconds later the player pushes 4_800, within the 1.5 s
+        // confirmation window of the expected 6_000. The jump still looks
+        // backward to the glitch guard, so confirmation must bypass it.
+        apply_poll(
+            &mut state,
+            Some(&timeline(4_800)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            at(base, 3_000),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 2, "seek plus poll: {events:?}");
+        assert!(matches!(events[0], MediaEvent::Seeked { pos_ms: 4_800 }));
+        assert!(matches!(
+            events[1],
+            MediaEvent::PositionPoll { pos_ms: 4_800, .. }
+        ));
+        let shared = lock_shared(&state.shared);
+        assert!(shared.pending_seek.is_none());
+        let live = shared.live_for("player").expect("live position recorded");
+        assert_eq!(live.position_ms, 4_800);
+    }
+
+    #[test]
+    fn an_expired_seek_is_dropped_and_the_player_is_trusted() {
+        let base = Instant::now();
+        let mut state = settled_monitor(10_000, base);
+        arm_pending(&mut state, pending_seek(60_000, 10_000, base));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        // While the seek waits, the frozen old position is ignored and the
+        // expected position is shown.
+        apply_poll(
+            &mut state,
+            Some(&timeline(10_000)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            at(base, 250),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert!(matches!(events[0], MediaEvent::Seeked { pos_ms: 60_250 }));
+
+        // The timeout passes and the player still reports the old position:
+        // trust it right away, even though it is a large backward jump.
+        apply_poll(
+            &mut state,
+            Some(&timeline(10_000)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            at(base, 5_000),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert_eq!(events.len(), 2, "seek plus poll: {events:?}");
+        assert!(matches!(events[0], MediaEvent::Seeked { pos_ms: 10_000 }));
+        assert!(matches!(
+            events[1],
+            MediaEvent::PositionPoll { pos_ms: 10_000, .. }
+        ));
+        assert!(lock_shared(&state.shared).pending_seek.is_none());
+    }
+
+    #[test]
+    fn a_track_change_drops_the_pending_seek() {
+        let base = Instant::now();
+        let mut state = settled_monitor(10_000, base);
+        arm_pending(&mut state, pending_seek(3_000, 10_000, base));
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        // First read of the new track waits one tick for flicker filtering.
+        apply_poll(
+            &mut state,
+            Some(&timeline(9_000)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Next", Some(210_000))),
+            Duration::ZERO,
+            at(base, 500),
+            &tx,
+        );
+        let _ = drain(&mut rx);
+        apply_poll(
+            &mut state,
+            Some(&timeline(400)),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Next", Some(210_000))),
+            Duration::ZERO,
+            at(base, 1_000),
+            &tx,
+        );
+        let events = drain(&mut rx);
+        assert!(matches!(&events[0], MediaEvent::TrackChanged(t) if t.title == "Next"));
+        assert!(matches!(
+            events[1],
+            MediaEvent::PositionPoll { pos_ms: 400, .. }
+        ));
+        assert!(lock_shared(&state.shared).pending_seek.is_none());
     }
 }
