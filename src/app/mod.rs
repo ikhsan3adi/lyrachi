@@ -545,9 +545,38 @@ pub async fn run_debug_smtc() -> color_eyre::Result<()> {
         if !session.timeline_reported {
             println!("  timeline:     not reported by this player");
         }
+        let controls = &session.controls;
+        println!(
+            "  controls:     play={} pause={} toggle={} next={} previous={} position={}",
+            flag_label(controls.play),
+            flag_label(controls.pause),
+            flag_label(controls.toggle),
+            flag_label(controls.next),
+            flag_label(controls.previous),
+            flag_label(controls.position),
+        );
+        println!(
+            "  seek range:   {} .. {}",
+            opt_ms(session.min_seek_ms),
+            opt_ms(session.max_seek_ms),
+        );
         println!();
     }
     Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn flag_label(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn opt_ms(value: Option<u64>) -> String {
+    value.map_or_else(|| "-".to_string(), |ms| format!("{ms} ms"))
 }
 
 /// `lyrachi debug smtc` on platforms without SMTC.

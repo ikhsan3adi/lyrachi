@@ -7,4 +7,4 @@ mod com;
 mod util;
 
 #[cfg(target_os = "windows")]
-pub use backend::{SessionDump, SmtcBackend, dump_sessions, probe, start_monitor};
+pub use backend::{ControlFlags, SessionDump, SmtcBackend, dump_sessions, probe, start_monitor};

@@ -148,6 +148,37 @@ pub async fn start_monitor(
     }))
 }
 
+/// Capabilities a player advertises in `PlaybackInfo.Controls()`. A `None`
+/// flag could not be read and counts as allowed when a command is issued.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ControlFlags {
+    pub play: Option<bool>,
+    pub pause: Option<bool>,
+    pub toggle: Option<bool>,
+    pub next: Option<bool>,
+    pub previous: Option<bool>,
+    pub position: Option<bool>,
+}
+
+impl ControlFlags {
+    fn read(session: &SmtcSession) -> Self {
+        let Ok(info) = session.GetPlaybackInfo() else {
+            return Self::default();
+        };
+        let Ok(controls) = info.Controls() else {
+            return Self::default();
+        };
+        Self {
+            play: controls.IsPlayEnabled().ok(),
+            pause: controls.IsPauseEnabled().ok(),
+            toggle: controls.IsPlayPauseToggleEnabled().ok(),
+            next: controls.IsNextEnabled().ok(),
+            previous: controls.IsPreviousEnabled().ok(),
+            position: controls.IsPlaybackPositionEnabled().ok(),
+        }
+    }
+}
+
 /// Human-readable summary of one SMTC session, printed by `lyrachi debug smtc`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionDump {
@@ -160,6 +191,9 @@ pub struct SessionDump {
     pub last_updated_age: Option<Duration>,
     /// Whether the player reports a usable timeline at all.
     pub timeline_reported: bool,
+    pub controls: ControlFlags,
+    pub min_seek_ms: Option<u64>,
+    pub max_seek_ms: Option<u64>,
 }
 
 fn request_manager() -> Result<SmtcManager, MediaError> {
@@ -654,6 +688,22 @@ fn collect_snapshot(filter: Option<&str>) -> Result<MediaSnapshot, MediaError> {
     })
 }
 
+/// Seekable range advertised by the session's timeline, in milliseconds.
+fn seek_range(session: &SmtcSession) -> (Option<u64>, Option<u64>) {
+    let Ok(timeline) = session.GetTimelineProperties() else {
+        return (None, None);
+    };
+    let min_seek_ms = timeline
+        .MinSeekTime()
+        .ok()
+        .map(|time| util::ticks_to_ms(time.Duration));
+    let max_seek_ms = timeline
+        .MaxSeekTime()
+        .ok()
+        .map(|time| util::ticks_to_ms(time.Duration));
+    (min_seek_ms, max_seek_ms)
+}
+
 fn collect_dumps() -> Result<Vec<SessionDump>, MediaError> {
     let manager = request_manager()?;
     let sessions = collect_candidates(&manager);
@@ -665,6 +715,7 @@ fn collect_dumps() -> Result<Vec<SessionDump>, MediaError> {
                 TrackRead::Track(track) => Some(track.title),
                 _ => None,
             };
+            let (min_seek_ms, max_seek_ms) = seek_range(&info.session);
             SessionDump {
                 aumid: info.candidate.id.clone(),
                 status: info.candidate.status.as_str(),
@@ -677,6 +728,9 @@ fn collect_dumps() -> Result<Vec<SessionDump>, MediaError> {
                     timeline.as_ref().map_or(0, |t| t.position_ms),
                     timeline.as_ref().and_then(|t| t.duration_ms),
                 ),
+                controls: ControlFlags::read(&info.session),
+                min_seek_ms,
+                max_seek_ms,
             }
         })
         .collect())
