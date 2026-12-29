@@ -1515,20 +1515,8 @@ fn handle_input_with_runtime(
         KeyAction::PlayPause => player_command(state, PlayerCommand::PlayPause, now),
         KeyAction::NextTrack => player_command(state, PlayerCommand::Next, now),
         KeyAction::PreviousTrack => player_command(state, PlayerCommand::Previous, now),
-        KeyAction::SeekBackward => player_command(
-            state,
-            PlayerCommand::SeekBy {
-                delta_ms: -SEEK_STEP_MS,
-            },
-            now,
-        ),
-        KeyAction::SeekForward => player_command(
-            state,
-            PlayerCommand::SeekBy {
-                delta_ms: SEEK_STEP_MS,
-            },
-            now,
-        ),
+        KeyAction::SeekBackward => player_command(state, seek_by(-SEEK_STEP_MS), now),
+        KeyAction::SeekForward => player_command(state, seek_by(SEEK_STEP_MS), now),
         KeyAction::Refetch => {
             if let Some(plan) = coordinator.force_refetch_current_track() {
                 state.refetching = true;
@@ -1964,6 +1952,10 @@ fn annotations_hidden_by_style(state: &UiState) -> bool {
     !state.style.annotations_show && !cylinder_override
 }
 
+fn seek_by(delta_ms: i64) -> PlayerCommand {
+    PlayerCommand::SeekBy { delta_ms }
+}
+
 fn player_command(state: &mut UiState, command: PlayerCommand, now: Instant) -> InputOutcome {
     if state.active_player.is_none() {
         state.show_banner_as("No active player", BannerSeverity::Warning, now);
@@ -2003,20 +1995,20 @@ fn handle_sync_picker_confirm(
 }
 
 fn handle_sync_picker_jump(state: &mut UiState, now: Instant) -> InputOutcome {
-    let start_ms = state
+    let target = state
         .sync_picker()
-        .and_then(|picker| picker.selected_line().map(|line| line.start_ms));
-    let command =
-        start_ms
-            .zip(state.track.clone())
-            .map(|(start_ms, track)| PlayerCommand::SeekTo {
-                position_ms: position_for_line(effective_offsets(state), start_ms),
-                track: Box::new(track),
-            });
+        .and_then(|picker| picker.selected_line())
+        .map(|line| position_for_line(effective_offsets(state), line.start_ms))
+        .zip(state.track.clone());
     state.close_sync_picker_at(now);
-    command.map_or_else(InputOutcome::default, |command| {
-        player_command(state, command, now)
-    })
+    let Some((position_ms, track)) = target else {
+        return InputOutcome::default();
+    };
+    let command = PlayerCommand::SeekTo {
+        position_ms,
+        track: Box::new(track),
+    };
+    player_command(state, command, now)
 }
 
 fn apply_menu_command(

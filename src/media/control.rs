@@ -30,7 +30,7 @@ pub enum ControlError {
     NotAllowed(&'static str),
     #[error("Jump canceled: the track changed")]
     TrackChanged,
-    #[error("The player did not respond")]
+    #[error("Player command failed")]
     Failed(String),
 }
 

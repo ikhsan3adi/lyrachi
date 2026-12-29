@@ -280,6 +280,12 @@ pub struct TrackMeta {
     pub url: Option<String>,
 }
 
+impl TrackMeta {
+    pub fn is_same_song(&self, other: &Self) -> bool {
+        self.title == other.title && self.artist == other.artist
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum MediaEvent {
     PlayerChanged {

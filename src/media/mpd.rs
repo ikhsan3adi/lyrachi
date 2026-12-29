@@ -95,7 +95,7 @@ impl MediaBackend for MpdBackend {
                 }
                 PlayerCommand::SeekTo { position_ms, track } => {
                     let song = connection.request("currentsong\n", timeout).await?;
-                    if track_from(&song).is_none_or(|current| current.title != track.title) {
+                    if !track_from(&song).is_some_and(|current| current.is_same_song(track)) {
                         return Err(ControlError::TrackChanged);
                     }
                     format!("seekcur {:.3}\n", *position_ms as f64 / 1_000.0)

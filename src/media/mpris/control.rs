@@ -16,7 +16,10 @@ pub async fn control(player: &PlayerSnapshot, command: &PlayerCommand) -> Result
     let proxy = player_proxy(&connection, player).await?;
 
     match command {
-        PlayerCommand::PlayPause => call(proxy.play_pause()).await,
+        PlayerCommand::PlayPause => {
+            require(proxy.can_control(), "remote control").await?;
+            call(proxy.play_pause()).await
+        }
         PlayerCommand::Next => {
             require(proxy.can_go_next(), "skipping forward").await?;
             call(proxy.next()).await
@@ -33,7 +36,7 @@ pub async fn control(player: &PlayerSnapshot, command: &PlayerCommand) -> Result
             require(proxy.can_seek(), "seeking").await?;
             let metadata = call(proxy.metadata()).await?;
             let current = extract_track_meta(&metadata, player.kind);
-            if current.is_none_or(|current| current.title != track.title) {
+            if !current.is_some_and(|current| current.is_same_song(track)) {
                 return Err(ControlError::TrackChanged);
             }
             let target = i64::try_from(*position_ms)

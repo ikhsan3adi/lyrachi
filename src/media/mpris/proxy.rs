@@ -22,6 +22,9 @@ pub trait Player {
     fn set_position(&self, track_id: &ObjectPath<'_>, position: i64) -> zbus::Result<()>;
 
     #[zbus(property)]
+    fn can_control(&self) -> zbus::Result<bool>;
+
+    #[zbus(property)]
     fn can_go_next(&self) -> zbus::Result<bool>;
 
     #[zbus(property)]

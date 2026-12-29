@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::event::AppEvent;
 use crate::media::{MediaBackend, PlayerCommand, PlayerSnapshot};
@@ -46,8 +46,10 @@ pub async fn run(
         match backend.control(&request.player, &request.command).await {
             Ok(()) => sought = request.command.is_seek().then_some(request),
             Err(error) => {
-                debug!(?error, player = %request.player.id, "player command failed");
+                warn!(?error, player = %request.player.id, "player command failed");
                 sought = None;
+                // Key presses queued behind a hung player are stale by now.
+                while requests.try_recv().is_ok() {}
                 let _ = app_tx.send(AppEvent::ControlFailed(error)).await;
             }
         }
@@ -125,13 +127,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reports_a_player_that_cannot_be_controlled() {
+    async fn a_failure_is_reported_once_and_drops_the_queued_commands() {
         let backend = crate::media::backend::UnsupportedBackend;
         let (tx, rx) = mpsc::channel(QUEUE_CAPACITY);
         let (app_tx, mut app_rx) = mpsc::channel(8);
-        tx.send(request(BackendKind::WebNowPlaying, PlayerCommand::Next))
-            .await
-            .unwrap();
+        for _ in 0..3 {
+            tx.send(request(BackendKind::WebNowPlaying, PlayerCommand::Next))
+                .await
+                .unwrap();
+        }
         drop(tx);
         run(Arc::new(backend), rx, app_tx).await;
 
@@ -141,5 +145,6 @@ mod tests {
                 crate::media::ControlError::Unsupported
             ))
         ));
+        assert!(app_rx.recv().await.is_none());
     }
 }
