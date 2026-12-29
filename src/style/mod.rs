@@ -410,7 +410,7 @@ description = "Dracula: purple, pink and cyan on slate"
 
 [palette]
 bg = "#282a36"
-surface = "#343746"
+surface = "#21222c"
 fg = "#f8f8f2"
 accent = "#bd93f9"
 dim = "#a4add0"
@@ -432,7 +432,7 @@ description = "Material blue-gray with teal accents"
 
 [palette]
 bg = "#263238"
-surface = "#2e3c43"
+surface = "#1e272c"
 fg = "#eeffff"
 accent = "#80cbc4"
 dim = "#b0bec5"
@@ -1499,16 +1499,12 @@ mod tests {
             0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
         }
 
-        for name in [
-            "builtin:dark",
-            "builtin:aurora",
-            "builtin:catppuccin-mocha",
-            "builtin:catppuccin-latte",
-            "builtin:dracula",
-            "builtin:material",
-        ] {
+        for name in BUILTIN_PRESETS {
             let profile = StyleProfile::builtin(name, 120).unwrap();
             let palette = profile.palette;
+            if color::color_to_rgb(palette.bg.0).is_none() {
+                continue;
+            }
             for (role, text) in [
                 ("fg", Some(palette.fg)),
                 ("accent", Some(palette.accent)),
