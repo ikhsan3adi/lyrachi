@@ -24,7 +24,7 @@ use crate::core::clock::PlaybackStatus;
 use crate::core::model::{
     AnnotationFilter, AnnotationKind, LineRole, SyncGranularity, SyncedTrack,
 };
-use crate::media::{BackendKind, MediaAvailability, TrackMeta};
+use crate::media::{BackendKind, MediaAvailability, PlayerSnapshot, TrackMeta};
 use crate::offsets::{MAX_OFFSET_MS, MIN_OFFSET_MS};
 use crate::style::{HighlightMode, InstrumentalStyle, ResolvedStyle};
 
@@ -166,6 +166,8 @@ pub struct UiState {
     pub media_availability: MediaAvailability,
     pub backend: BackendKind,
     pub player: Option<String>,
+    /// Full identity behind `player`, needed to send commands to it.
+    pub active_player: Option<PlayerSnapshot>,
     pub playback: PlaybackStatus,
     pub track: Option<TrackMeta>,
     pub lyrics: LyricsView,
@@ -224,6 +226,7 @@ impl UiState {
             media_availability: MediaAvailability::Available,
             backend: BackendKind::current(),
             player: None,
+            active_player: None,
             playback: PlaybackStatus::Stopped,
             track: None,
             lyrics: LyricsView::Idle,
@@ -883,6 +886,7 @@ impl UiState {
 
     pub fn set_no_player(&mut self) {
         self.player = None;
+        self.active_player = None;
         self.playback = PlaybackStatus::Stopped;
         self.track = None;
         self.lyric_markers = (false, false);

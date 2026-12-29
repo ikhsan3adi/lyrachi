@@ -1,4 +1,5 @@
 use crate::core::model::CanonicalTrackKey;
+use crate::media::ControlError;
 use crate::providers::{CandidateSummary, ProviderAnswer, ProviderError};
 
 #[derive(Debug)]
@@ -27,4 +28,9 @@ pub enum AppEvent {
         result: Result<Option<ProviderAnswer>, ProviderError>,
     },
     StyleReloadRequested,
+    ControlFailed(ControlError),
+    PlayerPosition {
+        epoch: u64,
+        pos_ms: u64,
+    },
 }

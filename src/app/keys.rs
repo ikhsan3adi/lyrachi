@@ -22,6 +22,11 @@ impl KeyScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyAction {
     Quit,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    SeekBackward,
+    SeekForward,
     Refetch,
     ToggleFullscreen,
     ToggleHeader,
@@ -63,6 +68,11 @@ pub enum KeyAction {
 impl KeyAction {
     pub const ALL: &'static [Self] = &[
         Self::Quit,
+        Self::PlayPause,
+        Self::NextTrack,
+        Self::PreviousTrack,
+        Self::SeekBackward,
+        Self::SeekForward,
         Self::Refetch,
         Self::ToggleFullscreen,
         Self::ToggleHeader,
@@ -109,6 +119,8 @@ pub enum KeyTrigger {
     CtrlChar(char),
     Up,
     Down,
+    Left,
+    Right,
     Enter,
     Backspace,
     Esc,
@@ -285,6 +297,41 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         action: KeyAction::ToggleHelp,
         key_label: "?",
         description: "Toggle help overlay",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char(' '),
+        action: KeyAction::PlayPause,
+        key_label: "Space",
+        description: "Play/pause",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('n'),
+        action: KeyAction::NextTrack,
+        key_label: "n",
+        description: "Next track",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('p'),
+        action: KeyAction::PreviousTrack,
+        key_label: "p",
+        description: "Previous track",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Left,
+        action: KeyAction::SeekBackward,
+        key_label: "Left",
+        description: "Seek back 5 s",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Right,
+        action: KeyAction::SeekForward,
+        key_label: "Right",
+        description: "Seek forward 5 s",
     },
     KeyBinding {
         scope: KeyScope::Global,
@@ -508,6 +555,8 @@ pub fn normalize_key_event(key: KeyEvent) -> Option<KeyTrigger> {
     match key.code {
         KeyCode::Up if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Up),
         KeyCode::Down if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Down),
+        KeyCode::Left if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Left),
+        KeyCode::Right if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Right),
         KeyCode::Enter if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Enter),
         KeyCode::Backspace if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Backspace),
         KeyCode::Esc if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Esc),

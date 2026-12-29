@@ -7,34 +7,41 @@ Press `?` inside the TUI to see this list rendered live.
 
 ## Global
 
-| Key            | Action                                                         |
-| -------------- | -------------------------------------------------------------- |
-| `?`            | Toggle the help overlay                                        |
-| `r`            | Refetch lyrics for the current track                           |
-| `f`            | Toggle fullscreen                                              |
-| `t`            | Toggle the title bar                                           |
-| `s`            | Toggle the status bar                                          |
-| `Tab`          | Peek at a hidden status bar (3 seconds)                        |
-| `m`            | Cycle display mode: normal, block, kinetic, cylinder, canvas3d |
-| `w`            | Toggle word-level highlighting                                 |
-| `S`            | Cycle style presets                                            |
-| `o`            | Open the tap-to-sync line list                                 |
-| `a`            | Cycle annotations: all, translation, romanization, off         |
-| `[`            | Shift timing -100 ms                                           |
-| `]`            | Shift timing +100 ms                                           |
-| `\`            | Reset the timing offset                                        |
-| `-`            | Stage speed -10%                                               |
-| `=` / `+`      | Stage speed +10%                                               |
-| `0`            | Reset stage speed                                              |
-| `{`            | Crawl tilt -5° (canvas3d)                                      |
-| `}`            | Crawl tilt +5° (canvas3d)                                      |
-| `,`            | Spawn height -2% (canvas3d)                                    |
-| `.`            | Spawn height +2% (canvas3d)                                    |
-| `<`            | Text zoom -10% (canvas3d)                                      |
-| `>`            | Text zoom +10% (canvas3d)                                      |
-| `Up` / `Down`  | Scroll unsynced lyrics                                         |
-| `c` / `Enter`  | Open the context menu                                          |
-| `q` / `Ctrl+C` | Quit                                                           |
+| Key              | Action                                                         |
+| ---------------- | -------------------------------------------------------------- |
+| `?`              | Toggle the help overlay                                        |
+| `Space`          | Play or pause                                                  |
+| `n` / `p`        | Next / previous track                                          |
+| `Left` / `Right` | Seek back / forward 5 seconds                                  |
+| `r`              | Refetch lyrics for the current track                           |
+| `f`              | Toggle fullscreen                                              |
+| `t`              | Toggle the title bar                                           |
+| `s`              | Toggle the status bar                                          |
+| `Tab`            | Peek at a hidden status bar (3 seconds)                        |
+| `m`              | Cycle display mode: normal, block, kinetic, cylinder, canvas3d |
+| `w`              | Toggle word-level highlighting                                 |
+| `S`              | Cycle style presets                                            |
+| `o`              | Open the tap-to-sync line list                                 |
+| `a`              | Cycle annotations: all, translation, romanization, off         |
+| `[`              | Shift timing -100 ms                                           |
+| `]`              | Shift timing +100 ms                                           |
+| `\`              | Reset the timing offset                                        |
+| `-`              | Stage speed -10%                                               |
+| `=` / `+`        | Stage speed +10%                                               |
+| `0`              | Reset stage speed                                              |
+| `{`              | Crawl tilt -5° (canvas3d)                                      |
+| `}`              | Crawl tilt +5° (canvas3d)                                      |
+| `,`              | Spawn height -2% (canvas3d)                                    |
+| `.`              | Spawn height +2% (canvas3d)                                    |
+| `<`              | Text zoom -10% (canvas3d)                                      |
+| `>`              | Text zoom +10% (canvas3d)                                      |
+| `Up` / `Down`    | Scroll unsynced lyrics                                         |
+| `c` / `Enter`    | Open the context menu                                          |
+| `q` / `Ctrl+C`   | Quit                                                           |
+
+Playback keys work with MPRIS players (Linux and BSD) and MPD. On Windows,
+macOS, and WebNowPlaying they show a "not supported" message. A player can also
+refuse to skip or seek, and Lyrachi says so when it does.
 
 Stage keys only have an effect in the modes they tune: speed applies to
 cylinder and canvas3d; tilt, spawn height, and zoom apply to canvas3d only.

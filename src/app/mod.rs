@@ -15,7 +15,10 @@ use crate::{
     config::RuntimeConfig,
     core::clock::{ClockState, EffectiveOffsets, PlaybackClock, PlaybackStatus, offset_for_line},
     core::model::CanonicalTrackKey,
-    media::{MediaAvailability, MediaEvent, TrackMeta, backend, player_short_name},
+    media::{
+        MediaAvailability, MediaEvent, PlayerCommand, PlayerSnapshot, TrackMeta, backend,
+        player_short_name,
+    },
     offsets::{DebouncedOffsetWriter, OffsetStore},
     prefs::{self, UiPrefs},
     providers::engine::EngineUpdate,
@@ -35,16 +38,19 @@ use crate::{
     },
 };
 
+pub mod control;
 pub mod event;
 pub mod keys;
 pub mod pipe;
 pub mod resolve;
 pub mod status;
 
+use control::ControlRequest;
 use event::AppEvent;
 use keys::{KeyAction, KeyScope, resolve_key, search_input_char};
 use resolve::{ResolveCoordinator, TrackPlan, resolve_with_updates};
 
+const SEEK_STEP_MS: i64 = 5_000;
 const DEFAULT_PINNED_STYLE: &str = "builtin:default";
 
 #[derive(Clone, Copy)]
@@ -170,6 +176,7 @@ struct InputOutcome {
     refetch: Option<TrackPlan>,
     menu: Option<MenuCommand>,
     offset_ms: Option<i64>,
+    control: Option<PlayerCommand>,
 }
 
 impl InputOutcome {
@@ -190,6 +197,13 @@ impl InputOutcome {
     fn menu(command: MenuCommand) -> Self {
         Self {
             menu: Some(command),
+            ..Self::default()
+        }
+    }
+
+    fn control(command: PlayerCommand) -> Self {
+        Self {
+            control: Some(command),
             ..Self::default()
         }
     }
@@ -273,13 +287,16 @@ pub async fn run(
     let player_filter = config.player_filter.clone();
     let monitor_cancel = cancel.clone();
     let monitor_tx = media_tx.clone();
-    let monitor = match backend::start_monitor(
-        &config.media,
-        player_filter,
-        monitor_tx,
-        monitor_cancel,
-    )
-    .await
+    let media_backend = backend::default_backend(&config.media);
+    let (control_tx, control_rx) = mpsc::channel(control::QUEUE_CAPACITY);
+    let control_task = tokio::spawn(control::run(
+        media_backend.clone(),
+        control_rx,
+        app_tx.clone(),
+    ));
+    let monitor = match media_backend
+        .start_monitor(player_filter, monitor_tx, monitor_cancel)
+        .await
     {
         Ok(handle) => Some(handle),
         Err(error) => {
@@ -376,6 +393,15 @@ pub async fn run(
                         state.user_offset_ms = offset_ms;
                         record_offset(&state, &mut coordinator, &mut offsets);
                     }
+                    if let Some(command) = outcome.control
+                        && let Some(player) = state.active_player.clone()
+                    {
+                        let _ = control_tx.try_send(ControlRequest {
+                            player,
+                            epoch: coordinator.epoch(),
+                            command,
+                        });
+                    }
                 }
                 Some(event) = media_rx.recv() => {
                     if let MediaEvent::TrackChanged(meta) = &event {
@@ -403,6 +429,7 @@ pub async fn run(
                         &mut state,
                         &mut runtime,
                         &mut coordinator,
+                        &mut clock,
                         cache.as_ref(),
                     );
                 }
@@ -417,6 +444,7 @@ pub async fn run(
     runtime.cancel_menu_requests();
     coordinator.cancel_active();
     cancel.cancel();
+    control_task.abort();
     if let Some(task) = watcher_task {
         task.abort();
     }
@@ -954,9 +982,10 @@ pub fn handle_media(
 ) {
     state.media_availability = MediaAvailability::Available;
     match event {
-        MediaEvent::PlayerChanged { id, backend, .. } => {
+        MediaEvent::PlayerChanged { id, kind, backend } => {
             state.backend = backend;
             state.set_player(Some(player_short_name(&id).to_string()));
+            state.active_player = Some(PlayerSnapshot { id, kind, backend });
         }
         MediaEvent::NoPlayer => {
             coordinator.cancel_active();
@@ -1056,6 +1085,7 @@ fn handle_app_event(
     state: &mut UiState,
     runtime: &mut AppRuntime,
     coordinator: &mut ResolveCoordinator,
+    clock: &mut PlaybackClock,
     cache: Option<&CacheHandle>,
 ) {
     match event {
@@ -1110,6 +1140,14 @@ fn handle_app_event(
         }
         AppEvent::StyleReloadRequested => {
             reload_active_style(state, runtime, Instant::now());
+        }
+        AppEvent::ControlFailed(error) => {
+            state.show_banner_as(error.to_string(), BannerSeverity::Warning, Instant::now());
+        }
+        AppEvent::PlayerPosition { epoch, pos_ms } => {
+            if epoch == coordinator.epoch() {
+                clock.on_seeked(pos_ms, Instant::now());
+            }
         }
     }
 }
@@ -1471,6 +1509,23 @@ fn handle_input_with_runtime(
 
     match action {
         KeyAction::Quit => InputOutcome::quit(),
+        KeyAction::PlayPause => player_command(state, PlayerCommand::PlayPause, now),
+        KeyAction::NextTrack => player_command(state, PlayerCommand::Next, now),
+        KeyAction::PreviousTrack => player_command(state, PlayerCommand::Previous, now),
+        KeyAction::SeekBackward => player_command(
+            state,
+            PlayerCommand::SeekBy {
+                delta_ms: -SEEK_STEP_MS,
+            },
+            now,
+        ),
+        KeyAction::SeekForward => player_command(
+            state,
+            PlayerCommand::SeekBy {
+                delta_ms: SEEK_STEP_MS,
+            },
+            now,
+        ),
         KeyAction::Refetch => {
             if let Some(plan) = coordinator.force_refetch_current_track() {
                 state.refetching = true;
@@ -1903,6 +1958,14 @@ fn annotations_hidden_by_style(state: &UiState) -> bool {
     let cylinder_override = state.effective_display_mode() == DisplayMode::Cylinder
         && state.cylinder_annotations == crate::ui::CylinderAnnotationMode::Show;
     !state.style.annotations_show && !cylinder_override
+}
+
+fn player_command(state: &mut UiState, command: PlayerCommand, now: Instant) -> InputOutcome {
+    if state.active_player.is_none() {
+        state.show_banner_as("No active player", BannerSeverity::Warning, now);
+        return InputOutcome::default();
+    }
+    InputOutcome::control(command)
 }
 
 fn handle_sync_picker_confirm(
@@ -2862,6 +2925,72 @@ mod tests {
         // last redraw left behind.
         assert_eq!(confirmed.offset_ms, Some(1_550 - 100 - 2_000));
         assert!(state.sync_picker().is_none());
+    }
+
+    #[test]
+    fn player_keys_send_commands_only_with_an_active_player() {
+        use crossterm::event::KeyCode;
+
+        let mut state = UiState::new();
+        let mut coordinator = ResolveCoordinator::new();
+        let mut offsets = DebouncedOffsetWriter::new(OffsetStore::in_memory());
+        let mut press = |state: &mut UiState, code: KeyCode| {
+            handle_input(
+                state,
+                &mut coordinator,
+                &mut offsets,
+                None,
+                Instant::now(),
+                Event::Key(code.into()),
+            )
+            .control
+        };
+
+        assert_eq!(press(&mut state, KeyCode::Char(' ')), None);
+        assert_eq!(state.banner().unwrap().0, "No active player");
+
+        state.active_player = Some(PlayerSnapshot {
+            id: "org.mpris.MediaPlayer2.mpv".to_string(),
+            kind: crate::media::PlayerKind::Native,
+            backend: crate::media::BackendKind::Mpris,
+        });
+        for (code, command) in [
+            (KeyCode::Char(' '), PlayerCommand::PlayPause),
+            (KeyCode::Char('n'), PlayerCommand::Next),
+            (KeyCode::Char('p'), PlayerCommand::Previous),
+            (KeyCode::Left, PlayerCommand::SeekBy { delta_ms: -5_000 }),
+            (KeyCode::Right, PlayerCommand::SeekBy { delta_ms: 5_000 }),
+        ] {
+            assert_eq!(press(&mut state, code), Some(command));
+        }
+
+        state.set_no_player();
+        assert_eq!(press(&mut state, KeyCode::Char('n')), None);
+    }
+
+    #[test]
+    fn position_after_a_seek_moves_a_paused_clock_only_for_the_same_track() {
+        let mut state = UiState::new();
+        let mut runtime = AppRuntime::default();
+        let mut coordinator = ResolveCoordinator::new();
+        let mut clock = PlaybackClock::new();
+        let now = Instant::now();
+        clock.on_status_changed(PlaybackStatus::Paused, now);
+        let mut deliver = |clock: &mut PlaybackClock, epoch, pos_ms| {
+            handle_app_event(
+                AppEvent::PlayerPosition { epoch, pos_ms },
+                &mut state,
+                &mut runtime,
+                &mut coordinator,
+                clock,
+                None,
+            );
+        };
+
+        deliver(&mut clock, 0, 61_000);
+        assert_eq!(clock.raw_position_at(now), 61_000);
+        deliver(&mut clock, 1, 5_000);
+        assert_eq!(clock.raw_position_at(now), 61_000);
     }
 
     #[test]
@@ -4371,6 +4500,7 @@ mod tests {
                 &mut state,
                 &mut runtime,
                 &mut coordinator,
+                &mut PlaybackClock::new(),
                 Some(&cache),
             );
         }
@@ -4690,7 +4820,14 @@ prefix = "=> "
         assert!(matches!(event, AppEvent::StyleReloadRequested));
 
         let mut coordinator = ResolveCoordinator::new();
-        handle_app_event(event, &mut state, &mut runtime, &mut coordinator, None);
+        handle_app_event(
+            event,
+            &mut state,
+            &mut runtime,
+            &mut coordinator,
+            &mut PlaybackClock::new(),
+            None,
+        );
         assert_eq!(state.style.active_prefix, "=> ");
 
         if let Some(task) = watcher_task {
