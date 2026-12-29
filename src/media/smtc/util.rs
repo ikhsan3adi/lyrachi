@@ -154,11 +154,8 @@ fn compare_candidates(left: &SessionCandidate, right: &SessionCandidate) -> std:
 }
 
 /// Pick the session to follow: Playing over Paused over everything else,
-/// preferring the system's current session on ties, then the AUMID.
-///
-/// The followed session keeps its place while it is paused or changing, so
-/// pausing it does not hand the next command to another paused player. A
-/// session that is actually playing still takes over.
+/// preferring the system's current session on ties, then the AUMID. A followed
+/// session keeps its place while paused or changing; a playing one takes over.
 pub fn select_session<'a>(
     candidates: impl IntoIterator<Item = &'a SessionCandidate>,
     player_filter: Option<&str>,
@@ -210,8 +207,7 @@ pub fn select_exact<'a>(
 pub const SEEK_CONFIRM_TOLERANCE_MS: u64 = 1_500;
 
 /// How long a seek waits for the player to publish its new position. Native
-/// players push their timeline only every ~3 seconds, so this is wider than
-/// the two-second window that suffices for continuously updating players.
+/// players push their timeline only every ~3 seconds.
 pub const SEEK_PENDING_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Extrapolate a published position across `age` of playback. Paused and
@@ -229,9 +225,8 @@ pub fn extrapolate_position(
     position_ms.saturating_add(advance_ms.round() as u64)
 }
 
-/// Target for a relative seek, or `None` when the key would land at or
-/// before the start of the song. SMTC has no relative seek, and a target of
-/// zero is indistinguishable from an unreported timeline.
+/// Target for a relative seek, or `None` when it would land at or before the
+/// song start. SMTC has no relative seek, and zero means an unreported timeline.
 pub fn relative_seek_target(current_ms: u64, delta_ms: i64) -> Option<u64> {
     let target = i64::try_from(current_ms)
         .unwrap_or(i64::MAX)
@@ -306,10 +301,8 @@ pub enum SeekDecision {
     Expired,
 }
 
-/// Decide whether a published position confirms a pending seek. A sample
-/// repeating the pre-seek baseline is never fresh, even if it happens to
-/// fall inside the tolerance; once the timeout passes the player is trusted
-/// again.
+/// A repeated pre-seek baseline never confirms a seek; after the timeout the
+/// player is trusted again.
 pub fn check_pending_seek(pending: &PendingSeek, now: Instant, sample_ms: u64) -> SeekDecision {
     let expected = pending.expected_position(now);
     if sample_ms != pending.baseline_ms && sample_ms.abs_diff(expected) <= SEEK_CONFIRM_TOLERANCE_MS

@@ -132,9 +132,8 @@ fn effective_status(
     })
 }
 
-/// Check the capability flag and timeline before any seek. A player that
-/// advertises no position support, or never reports a timeline, cannot be
-/// sought reliably.
+/// Refuse seeking when the player disables position support or reports no
+/// timeline.
 fn seekable_timeline(
     session: &SmtcSession,
 ) -> Result<(TimelineSample, RawPlaybackStatus, f64), ControlError> {
@@ -208,9 +207,8 @@ fn seek_to(
     )
 }
 
-/// Current position as the user sees it: an unconfirmed seek's expected
-/// position first, then the monitor's extrapolated position (which knows how
-/// stale each sample is), then the raw timeline sample with its age.
+/// User-visible position: pending seek first, then monitor live state, then
+/// the raw timeline sample extrapolated by its age.
 fn current_position(
     player: &PlayerSnapshot,
     shared: &Arc<Mutex<SharedState>>,

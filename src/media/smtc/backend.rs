@@ -32,7 +32,6 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MEDIA_PROPERTIES_TIMEOUT: Duration = Duration::from_millis(500);
 const PLAYING_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1_500);
-/// Fast poll interval used right after a control command.
 const TURBO_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How long the monitor keeps the fast poll interval after a command.
 const WAKE_WINDOW: Duration = Duration::from_secs(2);
@@ -751,13 +750,9 @@ fn apply_poll(
     if let Some(pending) = pending.as_ref() {
         match timeline {
             Some(sample) => match util::check_pending_seek(pending, now, sample.position_ms) {
-                util::SeekDecision::Confirmed => {
-                    // Our own seek, or the player gave up on it: trust the
-                    // published sample even when it jumps backward.
-                    bypass_guard = true;
-                    clear_pending = true;
-                }
-                util::SeekDecision::Expired => {
+                // Trust a confirmed seek, or a player that never confirmed
+                // one, even when the published sample jumps backward.
+                util::SeekDecision::Confirmed | util::SeekDecision::Expired => {
                     bypass_guard = true;
                     clear_pending = true;
                 }
@@ -765,13 +760,12 @@ fn apply_poll(
                     synthetic = Some(pending.expected_position(now));
                 }
             },
+            None if pending.is_expired(now) => {
+                bypass_guard = true;
+                clear_pending = true;
+            }
             None => {
-                if pending.is_expired(now) {
-                    bypass_guard = true;
-                    clear_pending = true;
-                } else {
-                    synthetic = Some(pending.expected_position(now));
-                }
+                synthetic = Some(pending.expected_position(now));
             }
         }
     }
@@ -1464,9 +1458,8 @@ mod tests {
         arm_pending(&mut state, pending.clone());
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
 
-        // The player still publishes its frozen pre-seek position. The
-        // backward seek passes the guard immediately and the expected
-        // position moves with the clock.
+        // The player still publishes its frozen pre-seek position; the backward
+        // seek bypasses the guard and the expected position moves with the clock.
         apply_poll(
             &mut state,
             Some(&timeline(10_000)),
@@ -1518,9 +1511,8 @@ mod tests {
         arm_pending(&mut state, pending);
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
 
-        // Three seconds later the player pushes 4_800, within the 1.5 s
-        // confirmation window of the expected 6_000. The jump still looks
-        // backward to the glitch guard, so confirmation must bypass it.
+        // Three seconds later, 4_800 is within tolerance of the expected 6_000.
+        // It still looks backward to the glitch guard, so confirmation must bypass it.
         apply_poll(
             &mut state,
             Some(&timeline(4_800)),
@@ -1550,8 +1542,7 @@ mod tests {
         arm_pending(&mut state, pending_seek(60_000, 10_000, base));
         let (tx, mut rx) = tokio::sync::mpsc::channel(16);
 
-        // While the seek waits, the frozen old position is ignored and the
-        // expected position is shown.
+        // While the seek waits, the frozen old position is ignored.
         apply_poll(
             &mut state,
             Some(&timeline(10_000)),
@@ -1564,8 +1555,8 @@ mod tests {
         let events = drain(&mut rx);
         assert!(matches!(events[0], MediaEvent::Seeked { pos_ms: 60_250 }));
 
-        // The timeout passes and the player still reports the old position:
-        // trust it right away, even though it is a large backward jump.
+        // The timeout passes and the player still reports the old position;
+        // trust it right away, despite the large backward jump.
         apply_poll(
             &mut state,
             Some(&timeline(10_000)),
