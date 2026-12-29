@@ -24,6 +24,10 @@ pub const BUILTIN_PRESETS: &[&str] = &[
     "builtin:dark",
     "builtin:aurora",
     "builtin:minimal",
+    "builtin:catppuccin-mocha",
+    "builtin:catppuccin-latte",
+    "builtin:dracula",
+    "builtin:material",
 ];
 
 /// List all available style presets, including built-ins and user `.toml` styles in `styles_dir`.
@@ -351,6 +355,94 @@ max_size = "block"
 overflow = "shrink"
 "##;
 
+const PRESET_CATPPUCCIN_MOCHA_TOML: &str = r##"
+schema_version = 1
+extends = "builtin:dark"
+
+[meta]
+name = "catppuccin-mocha"
+author = "lyrachi"
+description = "Catppuccin Mocha: soft pastels on a dark base"
+
+[palette]
+bg = "#1e1e2e"
+surface = "#181825"
+fg = "#cdd6f4"
+accent = "#cba6f7"
+dim = "#a6adc8"
+duet = "#f5c2e7"
+backing = "#9399b2"
+backing_active = "#a6e3a1"
+sung = "#b4befe"
+unsung = "#a6adc8"
+"##;
+
+const PRESET_CATPPUCCIN_LATTE_TOML: &str = r##"
+schema_version = 1
+extends = "builtin:dark"
+
+[meta]
+name = "catppuccin-latte"
+author = "lyrachi"
+description = "Catppuccin Latte: the light flavor, for bright rooms"
+
+[palette]
+bg = "#eff1f5"
+surface = "#eff1f5"
+fg = "#4c4f69"
+accent = "#8839ef"
+dim = "#5c5f77"
+duet = "#d20f39"
+backing = "#5c5f77"
+backing_active = "#4c4f69"
+sung = "#4c4f69"
+unsung = "#5c5f77"
+"##;
+
+const PRESET_DRACULA_TOML: &str = r##"
+schema_version = 1
+extends = "builtin:dark"
+
+[meta]
+name = "dracula"
+author = "lyrachi"
+description = "Dracula: purple, pink and cyan on slate"
+
+[palette]
+bg = "#282a36"
+surface = "#21222c"
+fg = "#f8f8f2"
+accent = "#bd93f9"
+dim = "#a4add0"
+duet = "#ff79c6"
+backing = "#a4add0"
+backing_active = "#50fa7b"
+sung = "#8be9fd"
+unsung = "#a4add0"
+"##;
+
+const PRESET_MATERIAL_TOML: &str = r##"
+schema_version = 1
+extends = "builtin:dark"
+
+[meta]
+name = "material"
+author = "lyrachi"
+description = "Material blue-gray with teal accents"
+
+[palette]
+bg = "#263238"
+surface = "#1e272c"
+fg = "#eeffff"
+accent = "#80cbc4"
+dim = "#b0bec5"
+duet = "#c792ea"
+backing = "#b0bec5"
+backing_active = "#c3e88d"
+sung = "#89ddff"
+unsung = "#b0bec5"
+"##;
+
 /// Return the raw TOML definition for a `builtin:<name>` preset.
 pub fn builtin_preset_source(name: &str) -> Option<&'static str> {
     match name {
@@ -358,6 +450,10 @@ pub fn builtin_preset_source(name: &str) -> Option<&'static str> {
         "builtin:dark" => Some(PRESET_DARK_TOML),
         "builtin:aurora" => Some(PRESET_AURORA_TOML),
         "builtin:minimal" => Some(PRESET_MINIMAL_TOML),
+        "builtin:catppuccin-mocha" => Some(PRESET_CATPPUCCIN_MOCHA_TOML),
+        "builtin:catppuccin-latte" => Some(PRESET_CATPPUCCIN_LATTE_TOML),
+        "builtin:dracula" => Some(PRESET_DRACULA_TOML),
+        "builtin:material" => Some(PRESET_MATERIAL_TOML),
         _ => None,
     }
 }
@@ -400,7 +496,7 @@ impl Default for StyleProfile {
 }
 
 impl StyleProfile {
-    /// Load one of the 4 built-in presets at the given viewport width.
+    /// Load a built-in preset at the given viewport width.
     pub fn builtin(name: &str, viewport_width: u16) -> Option<Self> {
         builtin_preset_source(name)?;
         loader::load_style(name, None, viewport_width)
@@ -1125,6 +1221,16 @@ impl ResolvedStyle {
         self.max_width.map(|spec| spec.resolve(viewport_width))
     }
 
+    /// Base style for modals. A profile surface always brings its own text
+    /// color, since the terminal default may be unreadable on it.
+    pub fn surface_style(&self) -> Style {
+        let Some(surface) = self.surface else {
+            return Style::default();
+        };
+        let style = Style::default().bg(surface);
+        self.active_fg.map_or(style, |fg| style.fg(fg))
+    }
+
     /// Base canvas style when a non-reset background color is configured.
     pub fn canvas_style(&self) -> Style {
         let mut style = Style::default();
@@ -1357,6 +1463,10 @@ mod tests {
                 "builtin:dark",
                 "builtin:aurora",
                 "builtin:minimal",
+                "builtin:catppuccin-mocha",
+                "builtin:catppuccin-latte",
+                "builtin:dracula",
+                "builtin:material",
                 "alpha",
                 "zebra",
             ]
@@ -1366,12 +1476,53 @@ mod tests {
             cycle_next_style("builtin:default", Some(&dir)),
             "builtin:dark"
         );
-        assert_eq!(cycle_next_style("builtin:minimal", Some(&dir)), "alpha");
+        assert_eq!(cycle_next_style("builtin:material", Some(&dir)), "alpha");
         assert_eq!(cycle_next_style("alpha", Some(&dir)), "zebra");
         assert_eq!(cycle_next_style("zebra", Some(&dir)), "builtin:default");
         assert_eq!(cycle_next_style("unknown", Some(&dir)), "builtin:default");
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn color_preset_text_meets_wcag_aa_on_background_and_surface() {
+        fn luminance(color: StyleColor) -> f64 {
+            let (r, g, b) = color::color_to_rgb(color.0).expect("preset colors are concrete");
+            let linear = |channel: u8| {
+                let value = f64::from(channel) / 255.0;
+                if value <= 0.040_45 {
+                    value / 12.92
+                } else {
+                    ((value + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+
+        for name in BUILTIN_PRESETS {
+            let profile = StyleProfile::builtin(name, 120).unwrap();
+            let palette = profile.palette;
+            if color::color_to_rgb(palette.bg.0).is_none() {
+                continue;
+            }
+            for (role, text) in [
+                ("fg", Some(palette.fg)),
+                ("accent", Some(palette.accent)),
+                ("dim", Some(palette.dim)),
+                ("duet", Some(palette.duet)),
+                ("backing", Some(palette.backing)),
+                ("backing_active", Some(palette.backing_active)),
+                ("sung", profile.highlight.sung_fg),
+                ("unsung", profile.highlight.unsung_fg),
+            ] {
+                let text = luminance(text.expect("preset sets every text color"));
+                for ground in [palette.bg, palette.surface.unwrap()] {
+                    let ground = luminance(ground);
+                    let ratio = (text.max(ground) + 0.05) / (text.min(ground) + 0.05);
+                    assert!(ratio >= 4.5, "{name} {role}: {ratio:.2}");
+                }
+            }
+        }
     }
 
     #[test]

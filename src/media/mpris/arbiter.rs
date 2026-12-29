@@ -150,7 +150,8 @@ async fn reselect(
     }
 
     let candidates = discover_candidates(conn, player_filter).await;
-    let selected = select_player(&candidates, player_filter).cloned();
+    let current = active.as_ref().map(|player| player.bus.as_str());
+    let selected = keep_or_select(&candidates, player_filter, current).cloned();
     let selected_bus = selected.as_ref().map(|player| player.bus.as_str());
 
     if active.as_ref().map(|player| player.bus.as_str()) == selected_bus {
@@ -289,6 +290,25 @@ pub fn select_player<'a>(
                 .then_with(|| left.kind.priority_rank().cmp(&right.kind.priority_rank()))
                 .then_with(|| left.bus.cmp(&right.bus))
         })
+}
+
+/// Stays on the current player while nothing is playing. Otherwise pausing it
+/// would hand the next play command to some other paused player.
+fn keep_or_select<'a>(
+    candidates: &'a [PlayerCandidate],
+    player_filter: Option<&str>,
+    current: Option<&str>,
+) -> Option<&'a PlayerCandidate> {
+    let best = select_player(candidates, player_filter)?;
+    if best.status == PlaybackStatus::Playing {
+        return Some(best);
+    }
+    candidates
+        .iter()
+        .find(|candidate| {
+            Some(candidate.bus.as_str()) == current && candidate.status == best.status
+        })
+        .or(Some(best))
 }
 
 pub fn is_ignored_bus(bus: &str) -> bool {
@@ -552,6 +572,31 @@ mod tests {
         let selected = select_player(&candidates, None).unwrap();
 
         assert_eq!(selected.bus, "org.mpris.MediaPlayer2.spotify");
+    }
+
+    #[test]
+    fn pausing_the_current_player_does_not_switch_to_another_paused_one() {
+        let vlc = "org.mpris.MediaPlayer2.vlc";
+        let spotify = "org.mpris.MediaPlayer2.spotify";
+        let both = |spotify_status, vlc_status| {
+            [
+                candidate(spotify, spotify_status, PlayerKind::Native),
+                candidate(vlc, vlc_status, PlayerKind::Native),
+            ]
+        };
+        let pick = |candidates: &[PlayerCandidate], current| {
+            keep_or_select(candidates, None, current).map(|player| player.bus.clone())
+        };
+
+        let paused = both(PlaybackStatus::Paused, PlaybackStatus::Paused);
+        assert_eq!(pick(&paused, Some(vlc)).as_deref(), Some(vlc));
+        assert_eq!(pick(&paused, None).as_deref(), Some(spotify));
+        assert_eq!(pick(&paused[..1], Some(vlc)).as_deref(), Some(spotify));
+
+        let other_plays = both(PlaybackStatus::Playing, PlaybackStatus::Paused);
+        assert_eq!(pick(&other_plays, Some(vlc)).as_deref(), Some(spotify));
+        let current_stopped = both(PlaybackStatus::Paused, PlaybackStatus::Stopped);
+        assert_eq!(pick(&current_stopped, Some(vlc)).as_deref(), Some(spotify));
     }
 
     #[test]

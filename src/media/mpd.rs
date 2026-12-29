@@ -13,8 +13,8 @@ use super::backend::{BoxFuture, MediaBackend};
 use super::composite::{ExponentialBackoff, jitter_seed};
 use super::diff::{PollState, diff};
 use super::{
-    BackendKind, MediaError, MediaEvent, MediaSnapshot, MpdConfig, PlayerKind, PlayerSnapshot,
-    TrackMeta,
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, MpdConfig, PlayerCommand,
+    PlayerKind, PlayerSnapshot, TrackMeta,
 };
 use crate::core::clock::PlaybackStatus;
 
@@ -68,6 +68,41 @@ impl MediaBackend for MpdBackend {
             Ok(tokio::spawn(async move {
                 run_supervisor(config, player_filter, tx, cancel).await;
             }))
+        })
+    }
+
+    fn control<'a>(
+        &'a self,
+        _player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(async move {
+            let timeout = self.config.timeout;
+            let mut connection = MpdConnection::connect(&self.config).await?;
+            let request = match command {
+                PlayerCommand::PlayPause => {
+                    let status = connection.request("status\n", timeout).await?;
+                    match status.get("state").map(String::as_str) {
+                        Some("play") => "pause 1\n".to_string(),
+                        Some("pause") => "pause 0\n".to_string(),
+                        _ => "play\n".to_string(),
+                    }
+                }
+                PlayerCommand::Next => "next\n".to_string(),
+                PlayerCommand::Previous => "previous\n".to_string(),
+                PlayerCommand::SeekBy { delta_ms } => {
+                    format!("seekcur {:+.3}\n", *delta_ms as f64 / 1_000.0)
+                }
+                PlayerCommand::SeekTo { position_ms, track } => {
+                    let song = connection.request("currentsong\n", timeout).await?;
+                    if !track_from(&song).is_some_and(|current| current.is_same_song(track)) {
+                        return Err(ControlError::TrackChanged);
+                    }
+                    format!("seekcur {:.3}\n", *position_ms as f64 / 1_000.0)
+                }
+            };
+            connection.request(&request, timeout).await?;
+            Ok(())
         })
     }
 }
@@ -479,6 +514,7 @@ mod tests {
         connections: usize,
         status_requests: usize,
         idle_requests: usize,
+        commands: Vec<String>,
     }
 
     impl Default for MockState {
@@ -494,6 +530,7 @@ mod tests {
                 connections: 0,
                 status_requests: 0,
                 idle_requests: 0,
+                commands: Vec::new(),
             }
         }
     }
@@ -549,6 +586,15 @@ mod tests {
                                 let _ = writer.write_all(response.as_bytes()).await;
                             }
                             "close" => break,
+                            command
+                                if ["pause ", "seekcur "]
+                                    .iter()
+                                    .any(|prefix| command.starts_with(prefix))
+                                    || ["play", "next", "previous"].contains(&command) =>
+                            {
+                                state.lock().unwrap().commands.push(command.to_string());
+                                let _ = writer.write_all(b"OK\n").await;
+                            }
                             _ => {
                                 let _ = writer.write_all(b"ACK unknown command\n").await;
                             }
@@ -678,6 +724,67 @@ mod tests {
 
         cancel.cancel();
         let _ = handle.await;
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn control_sends_the_matching_mpd_commands() {
+        let (port, state, server) = spawn_mock().await;
+        let backend = MpdBackend::new(MpdConfig {
+            enabled: true,
+            host: "127.0.0.1".to_string(),
+            port,
+            timeout: Duration::from_millis(500),
+        });
+        let player = PlayerSnapshot {
+            id: "mpd".to_string(),
+            kind: PlayerKind::Native,
+            backend: BackendKind::Mpd,
+        };
+        let seek_to = |title: &str| PlayerCommand::SeekTo {
+            position_ms: 61_250,
+            track: Box::new(TrackMeta {
+                title: title.to_string(),
+                artist: "Coldplay".to_string(),
+                album: None,
+                duration_ms: None,
+                track_id: None,
+                url: None,
+            }),
+        };
+
+        for command in [
+            PlayerCommand::PlayPause,
+            PlayerCommand::Next,
+            PlayerCommand::Previous,
+            PlayerCommand::SeekBy { delta_ms: 5_000 },
+            PlayerCommand::SeekBy { delta_ms: -5_000 },
+            seek_to("Yellow"),
+        ] {
+            backend.control(&player, &command).await.unwrap();
+        }
+        state.lock().unwrap().state = "pause".to_string();
+        backend
+            .control(&player, &PlayerCommand::PlayPause)
+            .await
+            .unwrap();
+        assert_eq!(
+            backend.control(&player, &seek_to("Trouble")).await,
+            Err(ControlError::TrackChanged)
+        );
+
+        assert_eq!(
+            state.lock().unwrap().commands,
+            [
+                "pause 1",
+                "next",
+                "previous",
+                "seekcur +5.000",
+                "seekcur -5.000",
+                "seekcur 61.250",
+                "pause 0",
+            ]
+        );
         server.abort();
     }
 }

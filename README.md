@@ -14,7 +14,7 @@
 
 <div align="center">
 
-[![version](https://img.shields.io/badge/version-0.6.0-blue?style=flat-square)](#building-and-installing)
+[![version](https://img.shields.io/badge/version-0.7.0-blue?style=flat-square)](#building-and-installing)
 [![crates.io](https://img.shields.io/crates/v/lyrachi?style=flat-square&label=crates.io&logo=rust&logoColor=white)](https://crates.io/crates/lyrachi)
 [![rust](https://img.shields.io/badge/rust-1.89%2B-orange?style=flat-square)](#building-and-installing)
 [![platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-red?style=flat-square)](#media-players)
@@ -57,6 +57,7 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals.
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
+- Playback keys for MPRIS players and MPD: play, pause, skip, and seek without leaving the lyrics.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
 - Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
 - Translation and romanization rows you can cycle at runtime with `a`.
@@ -131,6 +132,10 @@ The essentials:
 | Key             | Action                                                          |
 | --------------- | --------------------------------------------------------------- |
 | `?`             | Help overlay with every binding, grouped by mode                |
+| `Space`         | Play or pause (MPRIS and MPD)                                   |
+| `n` / `p`       | Next / previous track                                           |
+| `Left`, `Right` | Seek back / forward 5 seconds                                   |
+| `o`             | Line list: sync lyrics to a tapped line, or jump to it with `g` |
 | `m`             | Cycle display mode                                              |
 | `w`             | Toggle word highlighting                                        |
 | `f` / `t` / `s` | Fullscreen / title header / status bar                          |
@@ -191,7 +196,7 @@ The `--config <path>` flag moves the config file anywhere; the styles directory 
 `lyrachi paths` prints the real resolved locations on your machine.
 
 Styles are TOML profiles in the `styles/` directory next to your config file, with `extends` inheritance and hot reload.
-Four builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, and `builtin:minimal`.
+Eight builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`, `builtin:minimal`, `builtin:catppuccin-mocha`, `builtin:catppuccin-latte`, `builtin:dracula`, and `builtin:material`. Press `S` to cycle through them.
 
 ## Limitations
 
@@ -220,6 +225,7 @@ A spectrum visualizer and beat-synced animation are planned further out.
 - The lrc.red provider uses the public [lrc.red](https://lrc.red) API. lrc.red asks apps that use it to credit the service and link back to it.
 - Built with ratatui, crossterm, tachyonfx, zbus, the `windows` crate, rusqlite, notify, toml_edit, glam, and font8x8, among the dependencies listed in [Cargo.toml](Cargo.toml).
 - Big-text glyphs beyond font8x8 come from [Fusion Pixel Font](https://github.com/TakWolf/fusion-pixel-font) by TakWolf (OFL-1.1), which builds on Misaki, Galmuri, MisekiBitmap and BoutiqueBitmap7x7. Their licenses ship in `assets/licenses/`.
+- Color presets use the palettes of [Catppuccin](https://catppuccin.com) and [Dracula](https://draculatheme.com), and Material Design blue-gray tones.
 
 ## License
 

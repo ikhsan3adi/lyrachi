@@ -5,6 +5,7 @@ use crate::core::clock::PlaybackStatus;
 pub mod backend;
 pub mod composite;
 pub mod config;
+pub mod control;
 pub mod diff;
 pub mod fake;
 #[cfg(any(target_os = "macos", test))]
@@ -27,6 +28,7 @@ pub mod webnowplaying;
 pub use backend::{BoxFuture, MediaBackend};
 pub use composite::{CompositeBackend, ExponentialBackoff};
 pub use config::{MediaConfig, MpdConfig, WebNowPlayingConfig};
+pub use control::{ControlError, PlayerCommand};
 
 pub const MPRIS_BUS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 
@@ -276,6 +278,12 @@ pub struct TrackMeta {
     pub duration_ms: Option<u64>,
     pub track_id: Option<String>,
     pub url: Option<String>,
+}
+
+impl TrackMeta {
+    pub fn is_same_song(&self, other: &Self) -> bool {
+        self.title == other.title && self.artist == other.artist
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

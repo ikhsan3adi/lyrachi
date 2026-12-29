@@ -3,12 +3,16 @@ source: tests/ui_snapshots.rs
 expression: "render_state(state, width, height, effective_ms)"
 ---
                                                     Yellow  Coldplay
-
                     ╭ Keybindings ─────────────────────────────────────────────────────────────────╮
                     │                                                                              │
                     │  ?           Toggle help overlay                                             │
+                    │  Space       Play/pause                                                      │
+                    │  n           Next track                                                      │
+                    │  p           Previous track                                                  │
+                    │  Left        Seek back 5 s                                                   │
+                    │  Right       Seek forward 5 s                                                │
                     │  r           Refetch lyrics                                                  │
-                    │  o           Tap-to-sync line picker                                         │
+                    │  o           Line list: sync or jump                                         │
                     │  f           Toggle fullscreen                                               │
                     │  t           Toggle title bar                                                │
                     │  s           Toggle status bar                                               │
@@ -35,10 +39,6 @@ expression: "render_state(state, width, height, effective_ms)"
                     │  }           Crawl tilt +5°                                                  │
                     │  ,           Spawn height -2%                                                │
                     │  .           Spawn height +2%                                                │
-                    │  <           Text zoom -10%                                                  │
-                    │  >           Text zoom +10%                                                  │
                     │                                                                              │
-                    ╰─────────────────────────────────────────────────────────────── ? / Esc close ╯
-
-
+                    ╰────────────────────────────────────── 34/36 · Up/Down scroll · ? / Esc close ╯
 playing limusic · 00:09/04:27 · normal/default · lrclib/word 97% · tr · word-hl on · -300 ms                      ? help

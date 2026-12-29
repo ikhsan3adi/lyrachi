@@ -259,14 +259,6 @@ fn modal_width(area_width: u16) -> u16 {
         .min(available)
 }
 
-fn content_style(style: &ResolvedStyle) -> Style {
-    let mut content = Style::default();
-    if let Some(surface) = style.surface {
-        content = content.bg(surface);
-    }
-    content
-}
-
 fn accent(style: &ResolvedStyle) -> Color {
     style.accent.unwrap_or(Color::Cyan)
 }
@@ -351,7 +343,7 @@ fn render_actions(
         " Context Menu ".to_string()
     };
     let block = Block::default()
-        .style(content_style(style))
+        .style(style.surface_style())
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(border_style)
@@ -374,7 +366,7 @@ fn render_actions(
 
     frame.render_widget(
         Paragraph::new(lines)
-            .style(content_style(style))
+            .style(style.surface_style())
             .block(block),
         popup,
     );
@@ -503,7 +495,7 @@ fn render_candidates(
     };
 
     let block = Block::default()
-        .style(content_style(style))
+        .style(style.surface_style())
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(accent(style)))
@@ -526,7 +518,7 @@ fn render_candidates(
 
     frame.render_widget(
         Paragraph::new(lines)
-            .style(content_style(style))
+            .style(style.surface_style())
             .block(block),
         popup,
     );
@@ -546,7 +538,7 @@ fn render_search_input(
     frame.render_widget(Clear, popup);
 
     let block = Block::default()
-        .style(content_style(style))
+        .style(style.surface_style())
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(Style::default().fg(accent(style)))
@@ -568,7 +560,7 @@ fn render_search_input(
         );
 
     let inner = block.inner(popup);
-    frame.render_widget(block.style(content_style(style)), popup);
+    frame.render_widget(block.style(style.surface_style()), popup);
 
     let rows = Layout::default()
         .direction(Direction::Vertical)
@@ -605,7 +597,7 @@ fn render_search_input(
                 .fg(muted_fg(style))
                 .add_modifier(Modifier::DIM),
         ))
-        .style(content_style(style)),
+        .style(style.surface_style()),
         rows[3],
     );
 }
@@ -648,7 +640,7 @@ fn render_input_row(
         spans.push(Span::styled(" ", Style::default().bg(accent(style))));
     }
     frame.render_widget(
-        Paragraph::new(Line::from(spans)).style(content_style(style)),
+        Paragraph::new(Line::from(spans)).style(style.surface_style()),
         area,
     );
 }

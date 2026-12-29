@@ -22,6 +22,11 @@ impl KeyScope {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum KeyAction {
     Quit,
+    PlayPause,
+    NextTrack,
+    PreviousTrack,
+    SeekBackward,
+    SeekForward,
     Refetch,
     ToggleFullscreen,
     ToggleHeader,
@@ -58,11 +63,17 @@ pub enum KeyAction {
     SyncPickerUp,
     SyncPickerDown,
     SyncPickerConfirm,
+    SyncPickerJump,
 }
 
 impl KeyAction {
     pub const ALL: &'static [Self] = &[
         Self::Quit,
+        Self::PlayPause,
+        Self::NextTrack,
+        Self::PreviousTrack,
+        Self::SeekBackward,
+        Self::SeekForward,
         Self::Refetch,
         Self::ToggleFullscreen,
         Self::ToggleHeader,
@@ -99,6 +110,7 @@ impl KeyAction {
         Self::SyncPickerUp,
         Self::SyncPickerDown,
         Self::SyncPickerConfirm,
+        Self::SyncPickerJump,
     ];
 }
 
@@ -109,6 +121,8 @@ pub enum KeyTrigger {
     CtrlChar(char),
     Up,
     Down,
+    Left,
+    Right,
     Enter,
     Backspace,
     Esc,
@@ -267,6 +281,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
     },
     KeyBinding {
         scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Char('g'),
+        action: KeyAction::SyncPickerJump,
+        key_label: "g",
+        description: "Jump playback to the selected line",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
         trigger: KeyTrigger::Esc,
         action: KeyAction::CloseModal,
         key_label: "Esc",
@@ -288,6 +309,41 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
     },
     KeyBinding {
         scope: KeyScope::Global,
+        trigger: KeyTrigger::Char(' '),
+        action: KeyAction::PlayPause,
+        key_label: "Space",
+        description: "Play/pause",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('n'),
+        action: KeyAction::NextTrack,
+        key_label: "n",
+        description: "Next track",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Char('p'),
+        action: KeyAction::PreviousTrack,
+        key_label: "p",
+        description: "Previous track",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Left,
+        action: KeyAction::SeekBackward,
+        key_label: "Left",
+        description: "Seek back 5 s",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
+        trigger: KeyTrigger::Right,
+        action: KeyAction::SeekForward,
+        key_label: "Right",
+        description: "Seek forward 5 s",
+    },
+    KeyBinding {
+        scope: KeyScope::Global,
         trigger: KeyTrigger::Char('r'),
         action: KeyAction::Refetch,
         key_label: "r",
@@ -298,7 +354,7 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         trigger: KeyTrigger::Char('o'),
         action: KeyAction::OpenSyncPicker,
         key_label: "o",
-        description: "Tap-to-sync line picker",
+        description: "Line list: sync or jump",
     },
     KeyBinding {
         scope: KeyScope::Global,
@@ -508,6 +564,8 @@ pub fn normalize_key_event(key: KeyEvent) -> Option<KeyTrigger> {
     match key.code {
         KeyCode::Up if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Up),
         KeyCode::Down if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Down),
+        KeyCode::Left if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Left),
+        KeyCode::Right if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Right),
         KeyCode::Enter if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Enter),
         KeyCode::Backspace if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Backspace),
         KeyCode::Esc if !has_ctrl && !has_alt && !has_shift => Some(KeyTrigger::Esc),

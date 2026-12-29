@@ -158,7 +158,7 @@ pub fn render(frame: &mut Frame, area: Rect, picker: &SyncPickerState, style: &R
         " Tap to sync ".to_string()
     };
     let block = Block::default()
-        .style(content_style(style))
+        .style(style.surface_style())
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
         .border_style(border_style)
@@ -171,7 +171,7 @@ pub fn render(frame: &mut Frame, area: Rect, picker: &SyncPickerState, style: &R
         )))
         .title_bottom(
             Line::from(Span::styled(
-                " Up/Down move  Enter sync  Esc cancel ",
+                " Up/Down move  Enter sync  g jump  Esc cancel ",
                 Style::default()
                     .fg(muted_fg(style))
                     .add_modifier(Modifier::DIM),
@@ -181,7 +181,7 @@ pub fn render(frame: &mut Frame, area: Rect, picker: &SyncPickerState, style: &R
 
     frame.render_widget(
         Paragraph::new(lines)
-            .style(content_style(style))
+            .style(style.surface_style())
             .block(block),
         popup,
     );
@@ -198,14 +198,6 @@ fn modal_width(area_width: u16) -> u16 {
     preferred
         .clamp(MIN_MODAL_WIDTH, MAX_MODAL_WIDTH)
         .min(available)
-}
-
-fn content_style(style: &ResolvedStyle) -> Style {
-    let mut content = Style::default();
-    if let Some(surface) = style.surface {
-        content = content.bg(surface);
-    }
-    content
 }
 
 fn accent(style: &ResolvedStyle) -> Color {

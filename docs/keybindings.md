@@ -10,6 +10,10 @@ Press `?` inside the TUI to see this list rendered live.
 | Key            | Action                                                         |
 | -------------- | -------------------------------------------------------------- |
 | `?`            | Toggle the help overlay                                        |
+| `Space`        | Play or pause                                                  |
+| `n` / `p`      | Next / previous track                                          |
+| `Left`         | Seek back 5 seconds                                            |
+| `Right`        | Seek forward 5 seconds                                         |
 | `r`            | Refetch lyrics for the current track                           |
 | `f`            | Toggle fullscreen                                              |
 | `t`            | Toggle the title bar                                           |
@@ -18,7 +22,7 @@ Press `?` inside the TUI to see this list rendered live.
 | `m`            | Cycle display mode: normal, block, kinetic, cylinder, canvas3d |
 | `w`            | Toggle word-level highlighting                                 |
 | `S`            | Cycle style presets                                            |
-| `o`            | Open the tap-to-sync line list                                 |
+| `o`            | Open the line list: tap-to-sync or jump                        |
 | `a`            | Cycle annotations: all, translation, romanization, off         |
 | `[`            | Shift timing -100 ms                                           |
 | `]`            | Shift timing +100 ms                                           |
@@ -36,25 +40,36 @@ Press `?` inside the TUI to see this list rendered live.
 | `c` / `Enter`  | Open the context menu                                          |
 | `q` / `Ctrl+C` | Quit                                                           |
 
+Playback keys work with MPRIS players (Linux and BSD) and MPD. Other backends
+show a "not supported" message, and you also get one when a player refuses to
+skip or seek.
+
 Stage keys only have an effect in the modes they tune: speed applies to
 cylinder and canvas3d; tilt, spawn height, and zoom apply to canvas3d only.
 The help overlay groups them the same way and dims sections that do not apply
 to the active mode.
 
-## Tap-to-sync list
+## Line list
 
-Opened with `o` while a track with timed lyrics is playing. The active line is
-preselected. Press `Enter` the moment the selected line is sung: Lyrachi stores
-a per-track offset so that line lands on time, then keeps the lookahead. With
-the list open, global keys stay disabled, and a track change or a terminal
+Opened with `o` while a track with timed lyrics is loaded. The active line is
+preselected.
+
+- `Enter`: press it the moment the selected line is sung. Lyrachi stores a
+  per-track offset so that line lands on time, then keeps the lookahead. This
+  needs playback running.
+- `g`: move the player to the selected line. This also works while paused and
+  leaves the offset alone.
+
+With the list open, global keys stay disabled, and a track change or a terminal
 resize below the minimum closes it.
 
-| Key           | Action                         |
-| ------------- | ------------------------------ |
-| `Up` / `Down` | Move the selection             |
-| `Enter`       | Sync the selected line         |
-| `Esc`         | Close the list without changes |
-| `Ctrl+C`      | Quit                           |
+| Key           | Action                             |
+| ------------- | ---------------------------------- |
+| `Up` / `Down` | Move the selection                 |
+| `Enter`       | Sync the selected line             |
+| `g`           | Jump playback to the selected line |
+| `Esc`         | Close the list without changes     |
+| `Ctrl+C`      | Quit                               |
 
 The new offset replaces the track offset, so `\` still resets it and `[` `]`
 fine-tune it by 100 ms.

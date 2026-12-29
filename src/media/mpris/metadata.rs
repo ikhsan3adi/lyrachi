@@ -18,7 +18,7 @@ pub fn extract_track_meta(
         return None;
     }
 
-    let raw_track_id = metadata.get("mpris:trackid").and_then(value_object_path);
+    let raw_track_id = raw_track_id(metadata);
     if raw_track_id.as_deref().is_some_and(is_ad_track) {
         return None;
     }
@@ -66,6 +66,10 @@ pub fn extract_track_meta(
         track_id,
         url,
     })
+}
+
+pub(super) fn raw_track_id(metadata: &HashMap<String, OwnedVariant>) -> Option<String> {
+    metadata.get("mpris:trackid").and_then(value_object_path)
 }
 
 fn value_string(value: &OwnedVariant) -> Option<String> {

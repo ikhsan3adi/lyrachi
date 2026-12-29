@@ -767,7 +767,7 @@ word_highlight = true
 annotations = "all"
 # Frame rate while wipe/effects/countdown animations are active (15..=120)
 fps_active = 60
-# Active style name or preset (e.g. "builtin:default", "builtin:dark", "builtin:aurora", "builtin:minimal")
+# Active style name or preset (e.g. "builtin:default", "builtin:dark", "builtin:catppuccin-mocha")
 style = "builtin:default"
 
 [ui.cylinder]

@@ -15,7 +15,10 @@ use crate::media::mpd::MpdBackend;
 #[cfg(target_os = "windows")]
 use crate::media::smtc::SmtcBackend;
 use crate::media::webnowplaying::WebNowPlayingBackend;
-use crate::media::{BackendKind, MediaConfig, MediaError, MediaEvent, MediaSnapshot};
+use crate::media::{
+    BackendKind, ControlError, MediaConfig, MediaError, MediaEvent, MediaSnapshot, PlayerCommand,
+    PlayerSnapshot,
+};
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
@@ -31,6 +34,23 @@ pub trait MediaBackend: Send + Sync {
         tx: mpsc::Sender<MediaEvent>,
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<JoinHandle<()>, MediaError>>;
+
+    fn control<'a>(
+        &'a self,
+        _player: &'a PlayerSnapshot,
+        _command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(async { Err(ControlError::Unsupported) })
+    }
+
+    /// Position after a seek, for players that do not report one themselves.
+    /// `None` means the monitor already picks the change up.
+    fn position_after_seek<'a>(
+        &'a self,
+        _player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 #[cfg(any(
@@ -79,6 +99,25 @@ impl MediaBackend for MprisBackend {
                     tracing::warn!(%error, "media monitor stopped");
                 }
             }))
+        })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(crate::media::mpris::control::control(player, command))
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(async move {
+            crate::media::mpris::control::position(player)
+                .await
+                .map(Some)
         })
     }
 }
