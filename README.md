@@ -135,6 +135,7 @@ The essentials:
 | `Space`         | Play or pause (MPRIS and MPD)                                   |
 | `n` / `p`       | Next / previous track                                           |
 | `Left`, `Right` | Seek back / forward 5 seconds                                   |
+| `o`             | Line list: sync lyrics to a tapped line, or jump to it with `g` |
 | `m`             | Cycle display mode                                              |
 | `w`             | Toggle word highlighting                                        |
 | `f` / `t` / `s` | Fullscreen / title header / status bar                          |

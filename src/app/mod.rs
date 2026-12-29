@@ -13,7 +13,10 @@ use tracing::{debug, debug_span, warn};
 use crate::{
     cache::CacheHandle,
     config::RuntimeConfig,
-    core::clock::{ClockState, EffectiveOffsets, PlaybackClock, PlaybackStatus, offset_for_line},
+    core::clock::{
+        ClockState, EffectiveOffsets, PlaybackClock, PlaybackStatus, offset_for_line,
+        position_for_line,
+    },
     core::model::CanonicalTrackKey,
     media::{
         MediaAvailability, MediaEvent, PlayerCommand, PlayerSnapshot, TrackMeta, backend,
@@ -1760,6 +1763,7 @@ fn handle_input_with_runtime(
             InputOutcome::default()
         }
         KeyAction::SyncPickerConfirm => handle_sync_picker_confirm(state, clock, now),
+        KeyAction::SyncPickerJump => handle_sync_picker_jump(state, now),
         KeyAction::SearchSwitchField | KeyAction::SearchBackspace | KeyAction::SearchSubmit => {
             InputOutcome::default()
         }
@@ -1996,6 +2000,23 @@ fn handle_sync_picker_confirm(
     state.close_sync_picker_at(now);
     state.show_banner(format!("offset {offset_ms:+} ms"), now);
     InputOutcome::offset(offset_ms)
+}
+
+fn handle_sync_picker_jump(state: &mut UiState, now: Instant) -> InputOutcome {
+    let start_ms = state
+        .sync_picker()
+        .and_then(|picker| picker.selected_line().map(|line| line.start_ms));
+    let command =
+        start_ms
+            .zip(state.track.clone())
+            .map(|(start_ms, track)| PlayerCommand::SeekTo {
+                position_ms: position_for_line(effective_offsets(state), start_ms),
+                track: Box::new(track),
+            });
+    state.close_sync_picker_at(now);
+    command.map_or_else(InputOutcome::default, |command| {
+        player_command(state, command, now)
+    })
 }
 
 fn apply_menu_command(
@@ -2966,6 +2987,60 @@ mod tests {
 
         state.set_no_player();
         assert_eq!(press(&mut state, KeyCode::Char('n')), None);
+    }
+
+    #[test]
+    fn jump_key_seeks_to_the_selected_line_even_while_paused() {
+        use crossterm::event::KeyCode;
+
+        let mut state = UiState::new();
+        state.resize(120, 40);
+        state.active_player = Some(PlayerSnapshot {
+            id: "mpd".to_string(),
+            kind: crate::media::PlayerKind::Native,
+            backend: crate::media::BackendKind::Mpd,
+        });
+        let meta = TrackMeta {
+            title: "Song".to_string(),
+            artist: "Artist".to_string(),
+            album: None,
+            duration_ms: Some(200_000),
+            track_id: None,
+            url: None,
+        };
+        state.set_track(meta.clone());
+        state.set_lyrics(track());
+        state.playback = PlaybackStatus::Paused;
+        state.global_offset_ms = 100;
+        state.user_offset_ms = 250;
+        state.lookahead_ms = 80;
+        let mut coordinator = ResolveCoordinator::new();
+        let mut offsets = DebouncedOffsetWriter::new(OffsetStore::in_memory());
+        let mut press = |state: &mut UiState, code: KeyCode| {
+            handle_input(
+                state,
+                &mut coordinator,
+                &mut offsets,
+                None,
+                Instant::now(),
+                Event::Key(code.into()),
+            )
+        };
+
+        press(&mut state, KeyCode::Char('o'));
+        assert!(state.sync_picker().is_some());
+        let outcome = press(&mut state, KeyCode::Char('g'));
+
+        assert_eq!(
+            outcome.control,
+            Some(PlayerCommand::SeekTo {
+                position_ms: 1_350,
+                track: Box::new(meta),
+            })
+        );
+        assert_eq!(outcome.offset_ms, None);
+        assert_eq!(state.user_offset_ms, 250);
+        assert!(state.sync_picker().is_none());
     }
 
     #[test]

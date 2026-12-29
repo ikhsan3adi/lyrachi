@@ -171,7 +171,7 @@ pub fn render(frame: &mut Frame, area: Rect, picker: &SyncPickerState, style: &R
         )))
         .title_bottom(
             Line::from(Span::styled(
-                " Up/Down move  Enter sync  Esc cancel ",
+                " Up/Down move  Enter sync  g jump  Esc cancel ",
                 Style::default()
                     .fg(muted_fg(style))
                     .add_modifier(Modifier::DIM),

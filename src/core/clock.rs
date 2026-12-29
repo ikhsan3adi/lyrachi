@@ -56,6 +56,18 @@ pub fn offset_for_line(raw_ms: u64, offsets: EffectiveOffsets, line_start_ms: u6
         .clamp(crate::offsets::MIN_OFFSET_MS, crate::offsets::MAX_OFFSET_MS)
 }
 
+/// Player position at which the line starting at `line_start_ms` is sung:
+/// [`EffectiveOffsets::apply`] solved for the raw position, lookahead excluded.
+pub fn position_for_line(offsets: EffectiveOffsets, line_start_ms: u64) -> u64 {
+    i64::try_from(line_start_ms)
+        .unwrap_or(i64::MAX)
+        .saturating_sub(offsets.intrinsic_ms)
+        .saturating_add(offsets.global_ms)
+        .saturating_add(offsets.player_ms)
+        .saturating_add(offsets.user_ms)
+        .max(0) as u64
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClockState {
     Stopped,
@@ -616,6 +628,22 @@ mod tests {
             clock.effective_lyric_ms(at(base, raw_ms), applied),
             line_start_ms + 80
         );
+    }
+
+    #[test]
+    fn jump_target_lands_on_the_line_with_every_offset_applied() {
+        let offsets = EffectiveOffsets {
+            intrinsic_ms: 300,
+            global_ms: 50,
+            player_ms: 20,
+            user_ms: -700,
+            lookahead_ms: 80,
+        };
+        let target = position_for_line(offsets, 12_000);
+        assert_eq!(target, 12_000 - 300 + 50 + 20 - 700);
+        assert_eq!(offsets.apply(target), 12_000 + 80);
+
+        assert_eq!(position_for_line(offsets, 100), 0);
     }
 
     #[test]

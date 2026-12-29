@@ -63,6 +63,7 @@ pub enum KeyAction {
     SyncPickerUp,
     SyncPickerDown,
     SyncPickerConfirm,
+    SyncPickerJump,
 }
 
 impl KeyAction {
@@ -109,6 +110,7 @@ impl KeyAction {
         Self::SyncPickerUp,
         Self::SyncPickerDown,
         Self::SyncPickerConfirm,
+        Self::SyncPickerJump,
     ];
 }
 
@@ -279,6 +281,13 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
     },
     KeyBinding {
         scope: KeyScope::SyncPicker,
+        trigger: KeyTrigger::Char('g'),
+        action: KeyAction::SyncPickerJump,
+        key_label: "g",
+        description: "Jump playback to the selected line",
+    },
+    KeyBinding {
+        scope: KeyScope::SyncPicker,
         trigger: KeyTrigger::Esc,
         action: KeyAction::CloseModal,
         key_label: "Esc",
@@ -345,7 +354,7 @@ pub const KEYBINDINGS: &[KeyBinding] = &[
         trigger: KeyTrigger::Char('o'),
         action: KeyAction::OpenSyncPicker,
         key_label: "o",
-        description: "Tap-to-sync line picker",
+        description: "Line list: sync or jump",
     },
     KeyBinding {
         scope: KeyScope::Global,

@@ -12,7 +12,7 @@ expression: "render_state(state, width, height, effective_ms)"
                     │  Left        Seek back 5 s                                                   │
                     │  Right       Seek forward 5 s                                                │
                     │  r           Refetch lyrics                                                  │
-                    │  o           Tap-to-sync line picker                                         │
+                    │  o           Line list: sync or jump                                         │
                     │  f           Toggle fullscreen                                               │
                     │  t           Toggle title bar                                                │
                     │  s           Toggle status bar                                               │

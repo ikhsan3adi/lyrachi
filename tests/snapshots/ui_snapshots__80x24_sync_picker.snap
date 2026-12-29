@@ -22,7 +22,7 @@ expression: "render_state(state, width, height, effective_ms)"
           │     0:14  Line number 14                                 │
           │     0:15  Line number 15                                 │
           │                                                          │
-          ╰──────────────────── Up/Down move  Enter sync  Esc cancel ╯
+          ╰──────────── Up/Down move  Enter sync  g jump  Esc cancel ╯
 
 
 playing · 00:09/04:27 · block · lrclib · -300 ms                          ? help
