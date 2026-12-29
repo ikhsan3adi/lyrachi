@@ -2,6 +2,7 @@
 //! thread and forwards changes as media events.
 
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::sync::mpsc::Sender;
@@ -17,22 +18,59 @@ use windows::Media::Control::{
 use windows::core::HSTRING;
 
 use super::com::spawn_mta;
+use super::control;
 use super::util::{self, RawPlaybackStatus, SessionCandidate};
 use crate::core::clock::PlaybackStatus;
 use crate::media::backend::{BoxFuture, MediaBackend};
 use crate::media::diff::{PollState, diff};
 use crate::media::{
-    BackendKind, MediaError, MediaEvent, MediaSnapshot, PlayerKind, PlayerSnapshot, TrackMeta,
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand, PlayerKind,
+    PlayerSnapshot, TrackMeta,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
 const MEDIA_PROPERTIES_TIMEOUT: Duration = Duration::from_millis(500);
 const PLAYING_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1_500);
+/// Fast poll interval used right after a control command.
+const TURBO_POLL_INTERVAL: Duration = Duration::from_millis(250);
+/// How long the monitor keeps the fast poll interval after a command.
+const WAKE_WINDOW: Duration = Duration::from_secs(2);
+
+/// State shared between the long-lived monitor thread and the short-lived
+/// command threads. Off the render path, so a plain mutex is enough.
+#[derive(Debug, Default)]
+pub(super) struct SharedState {
+    wake: Option<mpsc::Sender<()>>,
+    turbo_until: Option<Instant>,
+}
+
+impl SharedState {
+    fn turbo_active(&self, now: Instant) -> bool {
+        self.turbo_until.is_some_and(|until| now < until)
+    }
+}
+
+pub(super) fn lock_shared(shared: &Mutex<SharedState>) -> MutexGuard<'_, SharedState> {
+    shared
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+/// Ask the monitor to wake up and poll quickly for a short while.
+pub(super) fn wake_monitor(shared: &Arc<Mutex<SharedState>>) {
+    let mut state = lock_shared(shared);
+    state.turbo_until = Some(Instant::now() + WAKE_WINDOW);
+    if let Some(wake) = &state.wake {
+        let _ = wake.send(());
+    }
+}
 
 /// Polling backend over `GlobalSystemMediaTransportControlsSessionManager`.
 #[derive(Debug, Default, Clone)]
-pub struct SmtcBackend;
+pub struct SmtcBackend {
+    shared: Arc<Mutex<SharedState>>,
+}
 
 impl MediaBackend for SmtcBackend {
     fn kind(&self) -> BackendKind {
@@ -52,12 +90,20 @@ impl MediaBackend for SmtcBackend {
         tx: Sender<MediaEvent>,
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<JoinHandle<()>, MediaError>> {
-        Box::pin(async move { start_monitor(player_filter, tx, cancel).await })
+        Box::pin(async move { start_monitor(player_filter, tx, cancel, self.shared.clone()).await })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(control::control(player, command, self.shared.clone()))
     }
 }
 
 /// One-shot snapshot of the currently selected session, for `lyrachi status`.
-pub async fn probe(player_filter: Option<&str>) -> Result<MediaSnapshot, MediaError> {
+async fn probe(player_filter: Option<&str>) -> Result<MediaSnapshot, MediaError> {
     let filter = player_filter.map(str::to_string);
     let (tx, rx) = tokio::sync::oneshot::channel();
     spawn_mta("lyrachi-smtc-probe", move |init| {
@@ -92,15 +138,17 @@ pub async fn dump_sessions() -> Result<Vec<SessionDump>, MediaError> {
 }
 
 /// Start polling SMTC sessions and forwarding events until `cancel` fires.
-pub async fn start_monitor(
+async fn start_monitor(
     player_filter: Option<String>,
     tx: Sender<MediaEvent>,
     cancel: CancellationToken,
+    shared: Arc<Mutex<SharedState>>,
 ) -> Result<JoinHandle<()>, MediaError> {
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let (wake_tx, wake_rx) = mpsc::channel::<()>();
     let (done_tx, done_rx) = tokio::sync::oneshot::channel::<()>();
     let thread_cancel = cancel.clone();
+    lock_shared(&shared).wake = Some(wake_tx.clone());
 
     spawn_mta("lyrachi-smtc", move |init| {
         match init {
@@ -116,6 +164,7 @@ pub async fn start_monitor(
                         &tx,
                         &wake_rx,
                         &thread_cancel,
+                        shared,
                     );
                 }
                 Err(error) => {
@@ -161,7 +210,7 @@ pub struct ControlFlags {
 }
 
 impl ControlFlags {
-    fn read(session: &SmtcSession) -> Self {
+    pub(super) fn read(session: &SmtcSession) -> Self {
         let Ok(info) = session.GetPlaybackInfo() else {
             return Self::default();
         };
@@ -196,7 +245,7 @@ pub struct SessionDump {
     pub max_seek_ms: Option<u64>,
 }
 
-fn request_manager() -> Result<SmtcManager, MediaError> {
+pub(super) fn request_manager() -> Result<SmtcManager, MediaError> {
     let op = SmtcManager::RequestAsync().map_err(|error| {
         MediaError::SessionUnavailable(format!(
             "SMTC is unavailable (requires Windows 10 1809 or newer): {error}"
@@ -266,7 +315,7 @@ fn raw_status(
 
 /// Read the playback status and rate with a single `GetPlaybackInfo` call.
 /// The COM round-trip dominates the cost, so no caller asks twice per tick.
-fn read_playback(session: &SmtcSession) -> (RawPlaybackStatus, f64) {
+pub(super) fn read_playback(session: &SmtcSession) -> (RawPlaybackStatus, f64) {
     session
         .GetPlaybackInfo()
         .ok()
@@ -346,14 +395,14 @@ fn trimmed(value: windows::core::Result<HSTRING>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-struct SessionInfo {
-    candidate: SessionCandidate,
-    session: SmtcSession,
+pub(super) struct SessionInfo {
+    pub(super) candidate: SessionCandidate,
+    pub(super) session: SmtcSession,
 }
 
 /// Enumerate sessions, falling back to `GetCurrentSession()` when enumeration
 /// comes back empty.
-fn collect_candidates(manager: &SmtcManager) -> Vec<SessionInfo> {
+pub(super) fn collect_candidates(manager: &SmtcManager) -> Vec<SessionInfo> {
     let current_id = manager
         .GetCurrentSession()
         .ok()
@@ -414,6 +463,16 @@ fn selected<'a>(
     sessions.iter().find(|info| &info.candidate == best)
 }
 
+/// Find the session with exactly this AUMID, breaking duplicate ties with
+/// the monitor's session ranking.
+pub(super) fn find_session<'a>(
+    sessions: &'a [SessionInfo],
+    aumid: &str,
+) -> Option<&'a SessionInfo> {
+    let best = util::select_exact(sessions.iter().map(|info| &info.candidate), aumid)?;
+    sessions.iter().find(|info| &info.candidate == best)
+}
+
 #[derive(Default)]
 struct MonitorState {
     player: Option<PlayerSnapshot>,
@@ -427,16 +486,19 @@ struct MonitorState {
     pending_empty: bool,
     last_position_ms: u64,
     held_position: Option<u64>,
+    shared: Arc<Mutex<SharedState>>,
 }
 
 impl MonitorState {
     fn reset(&mut self) {
         let rate = self.previous.rate;
+        let shared = Arc::clone(&self.shared);
         *self = Self::default();
         // The clock keeps its rate across players, so the next diff must
         // still see the old rate and announce a correction when the new
         // player runs at a different speed.
         self.previous.rate = rate;
+        self.shared = shared;
     }
 }
 
@@ -487,9 +549,19 @@ fn monitor_loop(
     tx: &Sender<MediaEvent>,
     wake_rx: &mpsc::Receiver<()>,
     cancel: &CancellationToken,
+    shared: Arc<Mutex<SharedState>>,
 ) {
-    let mut state = MonitorState::default();
+    let mut state = MonitorState {
+        shared,
+        ..MonitorState::default()
+    };
     while let Some(interval) = tick(&manager, player_filter, &mut state, tx) {
+        let turbo = lock_shared(&state.shared).turbo_active(Instant::now());
+        let interval = if turbo {
+            interval.min(TURBO_POLL_INTERVAL)
+        } else {
+            interval
+        };
         match wake_rx.recv_timeout(interval) {
             Ok(()) => {}
             Err(RecvTimeoutError::Timeout) => {}

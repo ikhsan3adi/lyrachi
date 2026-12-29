@@ -146,6 +146,13 @@ pub fn player_matches(aumid: &str, filter: &str) -> bool {
         || crate::media::player_short_name(aumid).eq_ignore_ascii_case(filter)
 }
 
+fn compare_candidates(left: &SessionCandidate, right: &SessionCandidate) -> std::cmp::Ordering {
+    session_rank(left.status)
+        .cmp(&session_rank(right.status))
+        .then_with(|| usize::from(right.current).cmp(&usize::from(left.current)))
+        .then_with(|| left.id.cmp(&right.id))
+}
+
 /// Pick the session to follow: Playing over Paused over everything else,
 /// preferring the system's current session on ties, then the AUMID.
 ///
@@ -163,12 +170,10 @@ pub fn select_session<'a>(
             player_filter.is_none_or(|filter| player_matches(&candidate.id, filter))
         })
         .collect();
-    let best = candidates.iter().copied().min_by(|left, right| {
-        session_rank(left.status)
-            .cmp(&session_rank(right.status))
-            .then_with(|| usize::from(right.current).cmp(&usize::from(left.current)))
-            .then_with(|| left.id.cmp(&right.id))
-    })?;
+    let best = candidates
+        .iter()
+        .copied()
+        .min_by(|left, right| compare_candidates(left, right))?;
     if best.status == RawPlaybackStatus::Playing {
         return Some(best);
     }
@@ -186,6 +191,45 @@ pub fn select_session<'a>(
             )
         })
         .or(Some(best))
+}
+
+/// Pick the session whose AUMID equals `aumid` exactly, ranking duplicates
+/// the same way the monitor ranks concurrent sessions.
+pub fn select_exact<'a>(
+    candidates: impl IntoIterator<Item = &'a SessionCandidate>,
+    aumid: &str,
+) -> Option<&'a SessionCandidate> {
+    candidates
+        .into_iter()
+        .filter(|candidate| candidate.id == aumid)
+        .min_by(|left, right| compare_candidates(left, right))
+}
+
+/// How to carry out `Space` against a player.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlayPauseAction {
+    Toggle,
+    Play,
+    Pause,
+}
+
+/// Choose the play/pause call from the player's advertised flags and its
+/// current status. A flag that cannot be read (`None`) counts as allowed.
+/// `None` means the player allows none of the usable calls.
+pub fn play_pause_action(
+    toggle: Option<bool>,
+    play: Option<bool>,
+    pause: Option<bool>,
+    status: PlaybackStatus,
+) -> Option<PlayPauseAction> {
+    if toggle != Some(false) {
+        return Some(PlayPauseAction::Toggle);
+    }
+    if status == PlaybackStatus::Playing {
+        (pause != Some(false)).then_some(PlayPauseAction::Pause)
+    } else {
+        (play != Some(false)).then_some(PlayPauseAction::Play)
+    }
 }
 
 #[cfg(test)]
@@ -471,6 +515,63 @@ mod tests {
                 .unwrap()
                 .id,
             "AppB_p2!App"
+        );
+    }
+
+    #[test]
+    fn selects_only_the_exact_aumid_and_ranks_duplicates() {
+        let playing = candidate("AppA_p1!App", RawPlaybackStatus::Playing);
+        let paused = candidate("AppA_p1!App", RawPlaybackStatus::Paused);
+        let other = candidate("AppB_p2!App", RawPlaybackStatus::Playing);
+        let candidates = [paused, playing.clone(), other.clone()];
+        assert_eq!(select_exact(&candidates, "AppA_p1!App").unwrap(), &playing);
+        assert_eq!(select_exact(&candidates, "AppB_p2!App").unwrap(), &other);
+        assert_eq!(select_exact(&candidates, "AppA_p1!app"), None);
+        assert_eq!(select_exact(&candidates, "spotify"), None);
+    }
+
+    #[test]
+    fn play_pause_prefers_toggle_and_falls_back_to_the_status() {
+        let playing = PlaybackStatus::Playing;
+        let paused = PlaybackStatus::Paused;
+        assert_eq!(
+            play_pause_action(Some(true), Some(false), Some(false), playing),
+            Some(PlayPauseAction::Toggle)
+        );
+        // An unreadable toggle flag counts as allowed.
+        assert_eq!(
+            play_pause_action(None, Some(false), Some(false), paused),
+            Some(PlayPauseAction::Toggle)
+        );
+        // A disabled toggle falls back to Play or Pause from the status.
+        assert_eq!(
+            play_pause_action(Some(false), Some(true), Some(true), playing),
+            Some(PlayPauseAction::Pause)
+        );
+        assert_eq!(
+            play_pause_action(Some(false), Some(true), Some(true), paused),
+            Some(PlayPauseAction::Play)
+        );
+        assert_eq!(
+            play_pause_action(Some(false), Some(true), Some(true), PlaybackStatus::Stopped),
+            Some(PlayPauseAction::Play)
+        );
+        // The matching fallback flag is disabled too: nothing is allowed.
+        assert_eq!(
+            play_pause_action(Some(false), Some(true), Some(false), playing),
+            None
+        );
+        assert_eq!(
+            play_pause_action(Some(false), Some(false), Some(true), paused),
+            None
+        );
+        assert_eq!(
+            play_pause_action(Some(false), None, None, paused),
+            Some(PlayPauseAction::Play)
+        );
+        assert_eq!(
+            play_pause_action(Some(false), None, None, playing),
+            Some(PlayPauseAction::Pause)
         );
     }
 }
