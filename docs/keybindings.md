@@ -41,7 +41,8 @@ Press `?` inside the TUI to see this list rendered live.
 | `q` / `Ctrl+C` | Quit                                                           |
 
 Playback keys work with MPRIS players (Linux and BSD) and MPD. Other backends
-show a "not supported" message. A player that refuses to skip or seek gets a message too.
+show a "not supported" message, and you also get one when a player refuses to
+skip or seek.
 
 Stage keys only have an effect in the modes they tune: speed applies to
 cylinder and canvas3d; tilt, spawn height, and zoom apply to canvas3d only.
