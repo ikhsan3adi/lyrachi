@@ -10,8 +10,8 @@ use tracing::warn;
 
 use super::backend::{BoxFuture, MediaBackend};
 use super::{
-    BackendKind, MediaError, MediaEvent, MediaSnapshot, PlayerSnapshot, TrackMeta,
-    player_short_name,
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand,
+    PlayerSnapshot, TrackMeta, player_short_name,
 };
 use crate::core::clock::PlaybackStatus;
 
@@ -82,6 +82,14 @@ impl CompositeBackend {
 
     pub fn backends(&self) -> &[Arc<dyn MediaBackend>] {
         &self.backends
+    }
+
+    fn backend_for(&self, player: &PlayerSnapshot) -> Result<&dyn MediaBackend, ControlError> {
+        self.backends
+            .iter()
+            .find(|backend| backend.kind() == player.backend)
+            .map(Arc::as_ref)
+            .ok_or(ControlError::Unsupported)
     }
 }
 
@@ -232,6 +240,21 @@ impl MediaBackend for CompositeBackend {
 
             Ok(arbiter_task)
         })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(async move { self.backend_for(player)?.control(player, command).await })
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(async move { self.backend_for(player)?.position_after_seek(player).await })
     }
 }
 
@@ -453,6 +476,32 @@ mod tests {
             track_id: None,
             url: None,
         }
+    }
+
+    #[tokio::test]
+    async fn commands_reach_only_the_backend_that_owns_the_player() {
+        let mpris = FakeBackend::new(BackendKind::Mpris, Vec::new());
+        let mpd = FakeBackend::new(BackendKind::Mpd, Vec::new());
+        let composite = CompositeBackend::new(vec![Arc::new(mpris.clone()), Arc::new(mpd.clone())]);
+        let player = |backend| PlayerSnapshot {
+            id: "player".to_string(),
+            kind: PlayerKind::Native,
+            backend,
+        };
+
+        composite
+            .control(&player(BackendKind::Mpd), &PlayerCommand::Next)
+            .await
+            .unwrap();
+        assert_eq!(mpd.commands(), vec![PlayerCommand::Next]);
+        assert!(mpris.commands().is_empty());
+
+        assert_eq!(
+            composite
+                .control(&player(BackendKind::WebNowPlaying), &PlayerCommand::Next)
+                .await,
+            Err(ControlError::Unsupported)
+        );
     }
 
     #[tokio::test]

@@ -1,3 +1,4 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tokio::sync::mpsc::{self, Sender};
@@ -5,7 +6,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use super::backend::{BoxFuture, MediaBackend};
-use super::{BackendKind, MediaError, MediaEvent, MediaSnapshot};
+use super::{
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand, PlayerSnapshot,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct FakeMediaSource {
@@ -42,6 +45,8 @@ pub struct FakeBackend {
     pub kind: BackendKind,
     pub schedule: Vec<(Duration, MediaEvent)>,
     pub initial_snapshot: Option<MediaSnapshot>,
+    pub position_after_seek: Option<u64>,
+    commands: Arc<Mutex<Vec<PlayerCommand>>>,
 }
 
 impl FakeBackend {
@@ -50,7 +55,13 @@ impl FakeBackend {
             kind,
             schedule,
             initial_snapshot: None,
+            position_after_seek: None,
+            commands: Arc::default(),
         }
+    }
+
+    pub fn commands(&self) -> Vec<PlayerCommand> {
+        self.commands.lock().unwrap().clone()
     }
 
     pub fn with_snapshot(mut self, snapshot: MediaSnapshot) -> Self {
@@ -87,6 +98,22 @@ impl MediaBackend for FakeBackend {
                 source.run(tx, cancel).await;
             }))
         })
+    }
+
+    fn control<'a>(
+        &'a self,
+        _player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        self.commands.lock().unwrap().push(command.clone());
+        Box::pin(async { Ok(()) })
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        _player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(async { Ok(self.position_after_seek) })
     }
 }
 

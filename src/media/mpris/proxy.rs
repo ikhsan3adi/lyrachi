@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use zbus::OwnedVariant;
 pub use zbus::fdo::{DBusProxy, PropertiesProxy};
+use zbus::{ObjectPath, OwnedVariant};
 
 use crate::core::clock::PlaybackStatus;
 
@@ -11,6 +11,25 @@ use crate::core::clock::PlaybackStatus;
     interface = "org.mpris.MediaPlayer2.Player"
 )]
 pub trait Player {
+    fn play_pause(&self) -> zbus::Result<()>;
+
+    fn next(&self) -> zbus::Result<()>;
+
+    fn previous(&self) -> zbus::Result<()>;
+
+    fn seek(&self, offset: i64) -> zbus::Result<()>;
+
+    fn set_position(&self, track_id: &ObjectPath<'_>, position: i64) -> zbus::Result<()>;
+
+    #[zbus(property)]
+    fn can_go_next(&self) -> zbus::Result<bool>;
+
+    #[zbus(property)]
+    fn can_go_previous(&self) -> zbus::Result<bool>;
+
+    #[zbus(property)]
+    fn can_seek(&self) -> zbus::Result<bool>;
+
     #[zbus(property)]
     fn playback_status(&self) -> zbus::Result<String>;
 
