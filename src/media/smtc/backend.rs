@@ -404,8 +404,13 @@ fn collect_candidates(manager: &SmtcManager) -> Vec<SessionInfo> {
 fn selected<'a>(
     sessions: &'a [SessionInfo],
     player_filter: Option<&str>,
+    followed: Option<&str>,
 ) -> Option<&'a SessionInfo> {
-    let best = util::select_session(sessions.iter().map(|info| &info.candidate), player_filter)?;
+    let best = util::select_session(
+        sessions.iter().map(|info| &info.candidate),
+        player_filter,
+        followed,
+    )?;
     sessions.iter().find(|info| &info.candidate == best)
 }
 
@@ -518,7 +523,8 @@ fn tick(
 ) -> Option<Duration> {
     let started = Instant::now();
     let sessions = collect_candidates(manager);
-    let Some(info) = selected(&sessions, player_filter) else {
+    let followed = state.player.as_ref().map(|player| player.id.as_str());
+    let Some(info) = selected(&sessions, player_filter, followed) else {
         if state.player.is_some() {
             state.reset();
             send(tx, MediaEvent::NoPlayer)?;
@@ -667,7 +673,7 @@ fn send(tx: &Sender<MediaEvent>, event: MediaEvent) -> Option<()> {
 fn collect_snapshot(filter: Option<&str>) -> Result<MediaSnapshot, MediaError> {
     let manager = request_manager()?;
     let sessions = collect_candidates(&manager);
-    let Some(info) = selected(&sessions, filter) else {
+    let Some(info) = selected(&sessions, filter, None) else {
         return Ok(MediaSnapshot::default());
     };
     let timeline = read_timeline(&info.session);

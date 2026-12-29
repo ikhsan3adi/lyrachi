@@ -148,21 +148,44 @@ pub fn player_matches(aumid: &str, filter: &str) -> bool {
 
 /// Pick the session to follow: Playing over Paused over everything else,
 /// preferring the system's current session on ties, then the AUMID.
+///
+/// The followed session keeps its place while it is paused or changing, so
+/// pausing it does not hand the next command to another paused player. A
+/// session that is actually playing still takes over.
 pub fn select_session<'a>(
     candidates: impl IntoIterator<Item = &'a SessionCandidate>,
     player_filter: Option<&str>,
+    followed: Option<&str>,
 ) -> Option<&'a SessionCandidate> {
-    candidates
+    let candidates: Vec<&SessionCandidate> = candidates
         .into_iter()
         .filter(|candidate| {
             player_filter.is_none_or(|filter| player_matches(&candidate.id, filter))
         })
-        .min_by(|left, right| {
-            session_rank(left.status)
-                .cmp(&session_rank(right.status))
-                .then_with(|| usize::from(right.current).cmp(&usize::from(left.current)))
-                .then_with(|| left.id.cmp(&right.id))
+        .collect();
+    let best = candidates.iter().copied().min_by(|left, right| {
+        session_rank(left.status)
+            .cmp(&session_rank(right.status))
+            .then_with(|| usize::from(right.current).cmp(&usize::from(left.current)))
+            .then_with(|| left.id.cmp(&right.id))
+    })?;
+    if best.status == RawPlaybackStatus::Playing {
+        return Some(best);
+    }
+    followed
+        .and_then(|id| {
+            candidates
+                .iter()
+                .copied()
+                .find(|candidate| candidate.id == id)
         })
+        .filter(|candidate| {
+            matches!(
+                candidate.status,
+                RawPlaybackStatus::Paused | RawPlaybackStatus::Changing
+            )
+        })
+        .or(Some(best))
 }
 
 #[cfg(test)]
@@ -313,7 +336,10 @@ mod tests {
             candidate("AppA_p1!App", RawPlaybackStatus::Paused),
             candidate("AppB_p2!App", RawPlaybackStatus::Playing),
         ];
-        assert_eq!(select_session(&candidates, None).unwrap().id, "AppB_p2!App");
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            "AppB_p2!App"
+        );
     }
 
     #[test]
@@ -322,12 +348,18 @@ mod tests {
         let mut paused_b = candidate("AppB_p2!App", RawPlaybackStatus::Paused);
         paused_b.current = true;
         let candidates = [paused_a.clone(), paused_b.clone()];
-        assert_eq!(select_session(&candidates, None).unwrap().id, paused_b.id);
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            paused_b.id
+        );
 
         // An explicit playing session still beats the current paused one.
         paused_a.status = RawPlaybackStatus::Playing;
         let candidates = [paused_a, paused_b];
-        assert_eq!(select_session(&candidates, None).unwrap().id, "AppA_p1!App");
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            "AppA_p1!App"
+        );
     }
 
     #[test]
@@ -336,7 +368,10 @@ mod tests {
             candidate("AppB_p2!App", RawPlaybackStatus::Playing),
             candidate("AppA_p1!App", RawPlaybackStatus::Playing),
         ];
-        assert_eq!(select_session(&candidates, None).unwrap().id, "AppA_p1!App");
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            "AppA_p1!App"
+        );
     }
 
     #[test]
@@ -350,11 +385,13 @@ mod tests {
         ];
 
         assert_eq!(
-            select_session(&candidates, Some("spotify")).unwrap().id,
+            select_session(&candidates, Some("spotify"), None)
+                .unwrap()
+                .id,
             "Spotify.exe"
         );
         assert_eq!(
-            select_session(&candidates, Some("media-player"))
+            select_session(&candidates, Some("media-player"), None)
                 .unwrap()
                 .id,
             "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"
@@ -362,12 +399,78 @@ mod tests {
         assert_eq!(
             select_session(
                 &candidates,
-                Some("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic")
+                Some("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"),
+                None,
             )
             .unwrap()
             .id,
             "Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"
         );
-        assert_eq!(select_session(&candidates, Some("vlc")), None);
+        assert_eq!(select_session(&candidates, Some("vlc"), None), None);
+    }
+
+    #[test]
+    fn keeps_the_followed_paused_session_over_another_one() {
+        let mut paused_a = candidate("AppA_p1!App", RawPlaybackStatus::Paused);
+        let mut paused_b = candidate("AppB_p2!App", RawPlaybackStatus::Paused);
+        paused_b.current = true;
+        let candidates = [paused_a.clone(), paused_b];
+        // Without a followed player the system's current session wins.
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            "AppB_p2!App"
+        );
+        // Following a paused player keeps it even when another paused one is
+        // the system's current session.
+        assert_eq!(
+            select_session(&candidates, None, Some(&paused_a.id))
+                .unwrap()
+                .id,
+            paused_a.id
+        );
+
+        // A session that is actually playing still takes over.
+        paused_a.status = RawPlaybackStatus::Changing;
+        let candidates = [
+            paused_a,
+            candidate("AppC_p3!App", RawPlaybackStatus::Playing),
+        ];
+        assert_eq!(
+            select_session(&candidates, None, Some("AppA_p1!App"))
+                .unwrap()
+                .id,
+            "AppC_p3!App"
+        );
+    }
+
+    #[test]
+    fn a_followed_changing_session_keeps_its_place_over_paused_ones() {
+        let changing_a = candidate("AppA_p1!App", RawPlaybackStatus::Changing);
+        let paused_b = candidate("AppB_p2!App", RawPlaybackStatus::Paused);
+        let candidates = [changing_a.clone(), paused_b];
+        assert_eq!(
+            select_session(&candidates, None, Some(&changing_a.id))
+                .unwrap()
+                .id,
+            changing_a.id
+        );
+        // Without being followed, a changing session ranks like a stopped one.
+        assert_eq!(
+            select_session(&candidates, None, None).unwrap().id,
+            "AppB_p2!App"
+        );
+    }
+
+    #[test]
+    fn a_followed_stopped_session_yields_to_a_paused_one() {
+        let stopped_a = candidate("AppA_p1!App", RawPlaybackStatus::Stopped);
+        let paused_b = candidate("AppB_p2!App", RawPlaybackStatus::Paused);
+        let candidates = [stopped_a.clone(), paused_b];
+        assert_eq!(
+            select_session(&candidates, None, Some(&stopped_a.id))
+                .unwrap()
+                .id,
+            "AppB_p2!App"
+        );
     }
 }
