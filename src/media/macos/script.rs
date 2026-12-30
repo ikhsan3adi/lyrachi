@@ -120,9 +120,57 @@ pub fn script_for(players: &[PlayerId]) -> String {
     script.replace("@FS@", &field_sep).replace("@RS@", &row_sep)
 }
 
+/// Shorter than the caller's process timeout, so the script reports a stuck
+/// player itself.
+const COMMAND_TIMEOUT_SECS: u32 = 4;
+
+pub fn command_script(player: PlayerId, verb: &str) -> String {
+    let app = player.process_name();
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\" to {verb}\n\
+         end timeout\n"
+    )
+}
+
+/// Seek by or to `ms`. The value stays a whole number until AppleScript
+/// divides it, because decimal separators depend on the system language.
+pub fn seek_script(player: PlayerId, ms: i64, relative: bool) -> String {
+    let app = player.process_name();
+    let from = if relative { "(player position) + " } else { "" };
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\"\n\
+         \t\tset newPosition to {from}({ms} / 1000)\n\
+         \t\tif newPosition < 0 then set newPosition to 0\n\
+         \t\tset player position to newPosition\n\
+         \tend tell\n\
+         end timeout\n"
+    )
+}
+
+pub fn position_script(player: PlayerId) -> String {
+    let app = player.process_name();
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\" to return ((player position) * 1000) as integer\n\
+         end timeout\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seek_scripts_carry_whole_milliseconds() {
+        let back = seek_script(PlayerId::Spotify, -5_000, true);
+        assert!(back.contains("tell application \"Spotify\""));
+        assert!(back.contains("set newPosition to (player position) + (-5000 / 1000)"));
+
+        let jump = seek_script(PlayerId::Music, 61_400, false);
+        assert!(jump.contains("set newPosition to (61400 / 1000)"));
+    }
 
     #[test]
     fn single_player_script_contains_one_block() {

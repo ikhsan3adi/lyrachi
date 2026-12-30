@@ -169,7 +169,7 @@ pub fn default_backend(media: &MediaConfig) -> Arc<dyn MediaBackend> {
 
     #[cfg(target_os = "macos")]
     if selected(BackendKind::AppleScript) {
-        backends.push(Arc::new(MacosBackend));
+        backends.push(Arc::new(MacosBackend::default()));
     }
 
     #[cfg(target_os = "windows")]

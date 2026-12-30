@@ -8,6 +8,7 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,19 +18,23 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::clock::PlaybackStatus;
 use crate::media::diff::{PollState, diff};
+use crate::media::macos::control::{self, CommandClock, FAST_POLL};
 use crate::media::macos::parse::{
     self, DENIED_REPROBE, FailureClass, IDLE_POLL, PlayerId, RowState, classify_code, parse_output,
     poll_interval, select_player,
 };
 use crate::media::macos::script::script_for;
-use crate::media::{BackendKind, BoxFuture, MediaBackend, MediaError, MediaEvent, MediaSnapshot};
+use crate::media::{
+    BackendKind, BoxFuture, ControlError, MediaBackend, MediaError, MediaEvent, MediaSnapshot,
+    PlayerCommand, PlayerSnapshot,
+};
 
 const PGREP: &str = "/usr/bin/pgrep";
-const OSASCRIPT: &str = "/usr/bin/osascript";
+pub(super) const OSASCRIPT: &str = "/usr/bin/osascript";
 const PGREP_TIMEOUT: Duration = Duration::from_secs(2);
 /// Budget once a player is known to work; the script-level Apple event
 /// timeout is far longer but only matters while a dialog is open.
-const READY_TIMEOUT: Duration = Duration::from_secs(5);
+pub(super) const READY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Outlasts the script's own `with timeout` so the script, not the watchdog,
 /// reports the Apple event timeout as an error row.
 const CONSENT_TIMEOUT: Duration = Duration::from_secs(125);
@@ -155,7 +160,7 @@ impl ProcessRunner for OsascriptRunner {
     }
 }
 
-fn pgrep_running(
+pub(super) fn pgrep_running(
     runner: &dyn ProcessRunner,
     process: &str,
     cancel: &CancellationToken,
@@ -176,11 +181,10 @@ fn detect_players(
 ) -> Result<Vec<PlayerId>, ScriptFailure> {
     let mut players = Vec::new();
     // Script order and tie-break order: Music first, then Spotify.
-    if pgrep_running(runner, "Music", cancel)? {
-        players.push(PlayerId::Music);
-    }
-    if pgrep_running(runner, "Spotify", cancel)? {
-        players.push(PlayerId::Spotify);
+    for player in [PlayerId::Music, PlayerId::Spotify] {
+        if pgrep_running(runner, player.process_name(), cancel)? {
+            players.push(player);
+        }
     }
     Ok(players)
 }
@@ -277,6 +281,7 @@ fn tick(
     runner: &dyn ProcessRunner,
     sink: &mut dyn EventSink,
     cancel: &CancellationToken,
+    commands: &CommandClock,
 ) -> Option<Duration> {
     let started = Instant::now();
     let detected = match detect_players(runner, cancel) {
@@ -343,6 +348,10 @@ fn tick(
         Ok(output) => output,
         Err(failure) => return handle_script_failure(failure),
     };
+
+    if commands.ran_since(started) {
+        return Some(Duration::ZERO);
+    }
 
     let rows = parse_output(&output.stdout);
     update_permissions(state, &rows);
@@ -465,7 +474,12 @@ fn advance(
     rows: Vec<parse::ParsedRow>,
     started: Instant,
 ) -> Option<()> {
-    let selected = select_player(&rows, filter);
+    let followed = state
+        .previous
+        .player
+        .as_ref()
+        .and_then(|player| PlayerId::from_name(&player.id));
+    let selected = select_player(&rows, filter, followed);
     let next = match selected {
         Some(row) if row.state.status().is_some() => {
             let (position_ms, _) = row.normalized();
@@ -526,9 +540,11 @@ impl PlaybackStatus {
     }
 }
 
-fn sleep_slices(wait: Duration, cancel: &CancellationToken) {
+/// Sleep until the next poll, or until a command makes one worthwhile.
+fn sleep_slices(wait: Duration, cancel: &CancellationToken, commands: &CommandClock) {
+    let started = Instant::now();
     let mut remaining = wait;
-    while !remaining.is_zero() && !cancel.is_cancelled() {
+    while !remaining.is_zero() && !cancel.is_cancelled() && !commands.ran_since(started) {
         let slice = remaining.min(Duration::from_millis(50));
         thread::sleep(slice);
         remaining = remaining.saturating_sub(slice);
@@ -540,6 +556,7 @@ fn monitor_loop(
     tx: mpsc::Sender<MediaEvent>,
     cancel: CancellationToken,
     runner: &dyn ProcessRunner,
+    commands: &CommandClock,
 ) {
     let mut state = LoopState::default();
     let mut sink = ChannelSink(&tx);
@@ -547,10 +564,22 @@ fn monitor_loop(
         if cancel.is_cancelled() {
             break;
         }
-        let Some(wait) = tick(filter.as_deref(), &mut state, runner, &mut sink, &cancel) else {
+        let Some(wait) = tick(
+            filter.as_deref(),
+            &mut state,
+            runner,
+            &mut sink,
+            &cancel,
+            commands,
+        ) else {
             break;
         };
-        sleep_slices(wait, &cancel);
+        let wait = if commands.is_fast(Instant::now()) {
+            wait.min(FAST_POLL)
+        } else {
+            wait
+        };
+        sleep_slices(wait, &cancel, commands);
     }
 }
 
@@ -604,7 +633,7 @@ fn probe_sync(
         })?;
 
     let rows = parse_output(&output.stdout);
-    match select_player(&rows, filter) {
+    match select_player(&rows, filter, None) {
         Some(row) if row.state.status().is_some() => Ok(snapshot_from_row(row)),
         Some(row) => {
             let code = match row.state {
@@ -694,7 +723,10 @@ pub fn debug_dump() -> DebugDump {
     }
 }
 
-pub struct MacosBackend;
+#[derive(Default)]
+pub struct MacosBackend {
+    commands: Arc<CommandClock>,
+}
 
 impl MediaBackend for MacosBackend {
     fn kind(&self) -> BackendKind {
@@ -724,10 +756,11 @@ impl MediaBackend for MacosBackend {
         tx: mpsc::Sender<MediaEvent>,
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<JoinHandle<()>, MediaError>> {
+        let commands = Arc::clone(&self.commands);
         Box::pin(async move {
             Ok(tokio::spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
-                    monitor_loop(player_filter, tx, cancel, &OsascriptRunner)
+                    monitor_loop(player_filter, tx, cancel, &OsascriptRunner, &commands)
                 })
                 .await;
                 if let Err(error) = result {
@@ -736,22 +769,54 @@ impl MediaBackend for MacosBackend {
             }))
         })
     }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        let commands = Arc::clone(&self.commands);
+        let (player, command) = (player.clone(), command.clone());
+        blocking(move || {
+            let result = control::run_command(&OsascriptRunner, &player, &command);
+            commands.mark(Instant::now());
+            result
+        })
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        let player = player.clone();
+        blocking(move || control::read_position(&OsascriptRunner, &player).map(Some))
+    }
+}
+
+fn blocking<'a, T: Send + 'static>(
+    job: impl FnOnce() -> Result<T, ControlError> + Send + 'static,
+) -> BoxFuture<'a, Result<T, ControlError>> {
+    Box::pin(async move {
+        tokio::task::spawn_blocking(job).await.map_err(|error| {
+            ControlError::Failed(format!("applescript control task failed: {error}"))
+        })?
+    })
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::collections::VecDeque;
     use std::sync::Mutex;
 
-    struct FixtureRunner {
+    pub(crate) struct FixtureRunner {
         responses: Mutex<VecDeque<Result<String, (i32, String)>>>,
         calls: Mutex<Vec<(String, Duration)>>,
         args: Mutex<Vec<Vec<String>>>,
     }
 
     impl FixtureRunner {
-        fn new(responses: Vec<Result<String, (i32, String)>>) -> Self {
+        pub(crate) fn new(responses: Vec<Result<String, (i32, String)>>) -> Self {
             Self {
                 responses: Mutex::new(responses.into()),
                 calls: Mutex::new(Vec::new()),
@@ -763,7 +828,7 @@ mod tests {
             self.calls.lock().unwrap().clone()
         }
 
-        fn recorded_args(&self) -> Vec<Vec<String>> {
+        pub(crate) fn recorded_args(&self) -> Vec<Vec<String>> {
             self.args.lock().unwrap().clone()
         }
     }
@@ -812,7 +877,7 @@ mod tests {
     const FS: char = parse::FIELD_SEP;
     const RS: char = parse::ROW_SEP;
 
-    fn music_row(state: &str, position: &str, duration: &str, title: &str) -> String {
+    pub(crate) fn music_row(state: &str, position: &str, duration: &str, title: &str) -> String {
         format!(
             "music{FS}{state}{FS}{position}{FS}{duration}{FS}{FS}{title}{FS}Artist{FS}Album{FS}id1"
         )
@@ -824,11 +889,11 @@ mod tests {
         )
     }
 
-    fn error_row(player: &str, code: i32) -> String {
+    pub(crate) fn error_row(player: &str, code: i32) -> String {
         format!("{player}{FS}error{FS}{code}{FS}{FS}{FS}{FS}{FS}{FS}{FS}")
     }
 
-    fn pgrep(hit: bool) -> Result<String, (i32, String)> {
+    pub(crate) fn pgrep(hit: bool) -> Result<String, (i32, String)> {
         if hit {
             Ok("123\n".to_string())
         } else {
@@ -846,7 +911,14 @@ mod tests {
         filter: Option<&str>,
     ) -> (Vec<MediaEvent>, Option<Duration>) {
         let mut sink = VecSink(Vec::new());
-        let wait = tick(filter, state, runner, &mut sink, &CancellationToken::new());
+        let wait = tick(
+            filter,
+            state,
+            runner,
+            &mut sink,
+            &CancellationToken::new(),
+            &CommandClock::default(),
+        );
         (sink.0, wait)
     }
 
@@ -1063,13 +1135,53 @@ mod tests {
     }
 
     #[test]
+    fn a_poll_overtaken_by_a_command_is_dropped() {
+        let runner = FixtureRunner::new(vec![
+            pgrep(true),
+            pgrep(false),
+            script_output(music_row("playing", "10", "200", "Song")),
+        ]);
+        let commands = CommandClock::default();
+        commands.mark(Instant::now() + Duration::from_secs(60));
+        let mut sink = VecSink(Vec::new());
+        let wait = tick(
+            None,
+            &mut LoopState::default(),
+            &runner,
+            &mut sink,
+            &CancellationToken::new(),
+            &commands,
+        );
+        assert!(sink.0.is_empty());
+        assert_eq!(wait, Some(Duration::ZERO));
+    }
+
+    #[test]
+    fn a_command_cuts_the_wait_short() {
+        let commands = Arc::new(CommandClock::default());
+        let marker = Arc::clone(&commands);
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            marker.mark(Instant::now());
+        });
+        let started = Instant::now();
+        sleep_slices(
+            Duration::from_secs(30),
+            &CancellationToken::new(),
+            &commands,
+        );
+        assert!(started.elapsed() < Duration::from_secs(5));
+        assert!(commands.is_fast(Instant::now()));
+    }
+
+    #[test]
     fn cancelled_token_stops_the_loop_immediately() {
         let runner = FixtureRunner::new(vec![]);
         let (tx, _rx) = mpsc::channel(8);
         let cancel = CancellationToken::new();
         cancel.cancel();
         let start = Instant::now();
-        monitor_loop(None, tx, cancel, &runner);
+        monitor_loop(None, tx, cancel, &runner, &CommandClock::default());
         assert!(start.elapsed() < Duration::from_secs(1));
     }
 
