@@ -158,8 +158,7 @@ fn seek_by(
     let (timeline, raw, rate) = seekable_timeline(session)?;
     let now = Instant::now();
     let current_ms = current_position(player, shared, &timeline, raw, rate, now);
-    let target_ms = util::relative_seek_target(current_ms, delta_ms)
-        .ok_or(ControlError::NotAllowed("seeking"))?;
+    let target_ms = util::relative_seek_target(current_ms, delta_ms);
     let (min_ms, max_ms) = seek_range(session);
     let target_ms = util::clamp_seek_target(target_ms, min_ms, max_ms, timeline.duration_ms);
     let status = effective_status(raw, player, shared);
@@ -222,12 +221,7 @@ fn current_position(
         return pending.expected_position(now);
     }
     if let Some(live) = shared.live_for(&player.id) {
-        return util::extrapolate_position(
-            live.position_ms,
-            now.saturating_duration_since(live.sampled_at),
-            live.playback,
-            live.rate,
-        );
+        return live.position_at(now);
     }
     let status = util::map_status(raw).unwrap_or(PlaybackStatus::Stopped);
     util::extrapolate_position(
@@ -257,6 +251,7 @@ fn issue_seek(
         target_ms,
         baseline_ms,
         requested_at,
+        anchored_at: requested_at,
         playing: status == PlaybackStatus::Playing,
         rate: util::safe_rate(rate),
     });
@@ -275,12 +270,7 @@ pub(super) async fn position_after_seek(
             return Ok(Some(pending.expected_position(now)));
         }
         if let Some(live) = state.live_for(&player.id) {
-            return Ok(Some(util::extrapolate_position(
-                live.position_ms,
-                now.saturating_duration_since(live.sampled_at),
-                live.playback,
-                live.rate,
-            )));
+            return Ok(Some(live.position_at(now)));
         }
     }
     read_live_position(player.id.clone()).await

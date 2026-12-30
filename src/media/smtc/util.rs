@@ -225,13 +225,43 @@ pub fn extrapolate_position(
     position_ms.saturating_add(advance_ms.round() as u64)
 }
 
-/// Target for a relative seek, or `None` when it would land at or before the
-/// song start. SMTC has no relative seek, and zero means an unreported timeline.
-pub fn relative_seek_target(current_ms: u64, delta_ms: i64) -> Option<u64> {
-    let target = i64::try_from(current_ms)
-        .unwrap_or(i64::MAX)
-        .saturating_add(delta_ms);
-    (target > 0).then_some(target as u64)
+/// Latest position the monitor believes for the followed player.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LivePosition {
+    pub player_id: String,
+    pub position_ms: u64,
+    pub sampled_at: Instant,
+    pub playback: PlaybackStatus,
+    pub rate: f64,
+}
+
+impl LivePosition {
+    pub fn position_at(&self, now: Instant) -> u64 {
+        extrapolate_position(
+            self.position_ms,
+            now.saturating_duration_since(self.sampled_at),
+            self.playback,
+            self.rate,
+        )
+    }
+
+    /// Carry the position into the next poll. A repeated sample is an old
+    /// publish whose age may include a pause, so it is not used again.
+    pub fn next(previous: Option<&Self>, repeated: bool, sample: Self, age: Duration) -> Self {
+        let position_ms = match previous {
+            Some(previous) if repeated => previous.position_at(sample.sampled_at),
+            _ => extrapolate_position(sample.position_ms, age, sample.playback, sample.rate),
+        };
+        Self {
+            position_ms,
+            ..sample
+        }
+    }
+}
+
+/// Target for a relative seek, stopping at the song start.
+pub fn relative_seek_target(current_ms: u64, delta_ms: i64) -> u64 {
+    current_ms.saturating_add_signed(delta_ms)
 }
 
 /// Clamp a seek target into the player's advertised range. Zero or absent
@@ -263,11 +293,22 @@ pub struct PendingSeek {
     /// still showing this value is the old pre-seek publish.
     pub baseline_ms: u64,
     pub requested_at: Instant,
+    /// When playback was at `target_ms`; moves when the status changes.
+    pub anchored_at: Instant,
     pub playing: bool,
     pub rate: f64,
 }
 
 impl PendingSeek {
+    /// Follow a pause or resume that happens before the seek is confirmed.
+    pub fn set_playing(&mut self, playing: bool, now: Instant) {
+        if self.playing != playing {
+            self.target_ms = self.expected_position(now);
+            self.anchored_at = now;
+            self.playing = playing;
+        }
+    }
+
     /// Where the player should be at `now` if it accepted the seek.
     pub fn expected_position(&self, now: Instant) -> u64 {
         let status = if self.playing {
@@ -277,7 +318,7 @@ impl PendingSeek {
         };
         extrapolate_position(
             self.target_ms,
-            now.saturating_duration_since(self.requested_at),
+            now.saturating_duration_since(self.anchored_at),
             status,
             self.rate,
         )
@@ -691,6 +732,7 @@ mod tests {
             target_ms,
             baseline_ms,
             requested_at: at,
+            anchored_at: at,
             playing,
             rate: 1.0,
         }
@@ -722,14 +764,74 @@ mod tests {
         );
     }
 
+    fn live(position_ms: u64, at: Instant, playback: PlaybackStatus) -> LivePosition {
+        LivePosition {
+            player_id: "player".to_string(),
+            position_ms,
+            sampled_at: at,
+            playback,
+            rate: 1.0,
+        }
+    }
+
     #[test]
-    fn relative_seek_refuses_to_jump_to_the_start() {
-        assert_eq!(relative_seek_target(10_000, 5_000), Some(15_000));
-        assert_eq!(relative_seek_target(10_000, -5_000), Some(5_000));
-        assert_eq!(relative_seek_target(5_000, -5_000), None);
-        assert_eq!(relative_seek_target(3_000, -5_000), None);
-        assert_eq!(relative_seek_target(0, 5_000), Some(5_000));
-        assert_eq!(relative_seek_target(u64::MAX, 5_000), Some(i64::MAX as u64));
+    fn a_pause_does_not_count_as_playing_time() {
+        let base = Instant::now();
+        let at = |ms| base + Duration::from_millis(ms);
+        let step = |previous: Option<&LivePosition>, ms, playback| {
+            let repeated = previous.is_some();
+            LivePosition::next(
+                previous,
+                repeated,
+                live(45_000, at(ms), playback),
+                Duration::from_millis(ms),
+            )
+        };
+
+        let playing = step(None, 0, PlaybackStatus::Playing);
+        let paused = step(Some(&playing), 1_000, PlaybackStatus::Paused);
+        let still_paused = step(Some(&paused), 300_000, PlaybackStatus::Paused);
+        let resumed = step(Some(&still_paused), 301_000, PlaybackStatus::Playing);
+
+        assert_eq!(resumed.position_at(at(303_000)), 48_000);
+    }
+
+    #[test]
+    fn a_first_sample_counts_its_own_age() {
+        let base = Instant::now();
+        let age = Duration::from_secs(90);
+
+        let playing = live(1_000, base, PlaybackStatus::Playing);
+        assert_eq!(
+            LivePosition::next(None, true, playing, age).position_ms,
+            91_000
+        );
+        let paused = live(1_000, base, PlaybackStatus::Paused);
+        assert_eq!(
+            LivePosition::next(None, true, paused, age).position_ms,
+            1_000
+        );
+    }
+
+    #[test]
+    fn a_pending_seek_follows_a_pause_and_a_resume() {
+        let base = Instant::now();
+        let at = |ms| base + Duration::from_millis(ms);
+
+        let mut seek = pending(60_000, 10_000, base, false);
+        seek.set_playing(true, at(2_000));
+        assert_eq!(seek.expected_position(at(5_000)), 63_000);
+        seek.set_playing(false, at(4_000));
+        assert_eq!(seek.expected_position(at(4_500)), 62_000);
+        assert!(seek.is_expired(at(5_000)), "the timeout keeps its start");
+    }
+
+    #[test]
+    fn a_relative_seek_stops_at_the_song_start() {
+        assert_eq!(relative_seek_target(10_000, 5_000), 15_000);
+        assert_eq!(relative_seek_target(10_000, -5_000), 5_000);
+        assert_eq!(relative_seek_target(3_000, -5_000), 0);
+        assert_eq!(relative_seek_target(u64::MAX, 5_000), u64::MAX);
     }
 
     #[test]

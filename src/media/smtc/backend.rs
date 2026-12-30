@@ -19,7 +19,7 @@ use windows::core::HSTRING;
 
 use super::com::spawn_mta;
 use super::control;
-use super::util::{self, RawPlaybackStatus, SessionCandidate};
+use super::util::{self, LivePosition, RawPlaybackStatus, SessionCandidate};
 use crate::core::clock::PlaybackStatus;
 use crate::media::backend::{BoxFuture, MediaBackend};
 use crate::media::diff::{PollState, diff};
@@ -35,16 +35,6 @@ const IDLE_POLL_INTERVAL: Duration = Duration::from_millis(1_500);
 const TURBO_POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How long the monitor keeps the fast poll interval after a command.
 const WAKE_WINDOW: Duration = Duration::from_secs(2);
-
-/// Latest position the monitor believes for the followed player.
-#[derive(Debug, Clone)]
-pub(super) struct LivePosition {
-    pub(super) player_id: String,
-    pub(super) position_ms: u64,
-    pub(super) sampled_at: Instant,
-    pub(super) playback: PlaybackStatus,
-    pub(super) rate: f64,
-}
 
 /// State shared between the long-lived monitor thread and the short-lived
 /// command threads. Off the render path, so a plain mutex is enough.
@@ -731,9 +721,15 @@ fn apply_poll(
     }
 
     let player_id = state.player.as_ref().map(|player| player.id.clone());
-    let observed_pending = player_id
-        .as_ref()
-        .and_then(|id| lock_shared(&state.shared).pending_for(id).cloned());
+    let observed_pending = player_id.as_ref().and_then(|id| {
+        let mut shared = lock_shared(&state.shared);
+        let pending = shared
+            .pending_seek
+            .as_mut()
+            .filter(|pending| pending.player_id == *id)?;
+        pending.set_playing(status == PlaybackStatus::Playing, now);
+        Some(pending.clone())
+    });
     let mut clear_pending = false;
     let pending = if track_changed {
         // The seek target belonged to the previous song.
@@ -788,7 +784,8 @@ fn apply_poll(
     // timeline every few seconds): its true age is the last fresh sample's,
     // so stale stretches carry `sampled_at` forward and the next fresh push
     // is extrapolated across the whole gap instead of looking like a seek.
-    let sampled_at = if position_ms == state.previous.position_ms {
+    let repeated = position_ms == state.previous.position_ms;
+    let sampled_at = if repeated {
         state.previous.sampled_at
     } else {
         now
@@ -809,14 +806,14 @@ fn apply_poll(
         send(tx, event)?;
     }
 
+    let sample_age = if synthetic.is_some() {
+        None
+    } else {
+        timeline.and_then(|timeline| timeline.sample_age)
+    };
     if status == PlaybackStatus::Playing
         && let Some(position) = accepted
     {
-        let sample_age = if synthetic.is_some() {
-            None
-        } else {
-            timeline.and_then(|timeline| timeline.sample_age)
-        };
         send(
             tx,
             MediaEvent::PositionPoll {
@@ -847,16 +844,20 @@ fn apply_poll(
         {
             shared.pending_seek = None;
         }
-        if synthetic.is_none()
-            && let Some(player_id) = player_id
-        {
-            shared.live = Some(LivePosition {
+        if let Some(player_id) = player_id {
+            let sample = LivePosition {
                 player_id,
                 position_ms,
-                sampled_at,
+                sampled_at: now,
                 playback: status,
                 rate,
-            });
+            };
+            shared.live = Some(LivePosition::next(
+                shared.live.as_ref(),
+                repeated && !track_changed,
+                sample,
+                sample_age.unwrap_or_default(),
+            ));
         }
     }
 
@@ -1094,6 +1095,7 @@ mod tests {
             target_ms,
             baseline_ms,
             requested_at: at,
+            anchored_at: at,
             playing: true,
             rate: 1.0,
         }
@@ -1533,6 +1535,99 @@ mod tests {
         assert!(shared.pending_seek.is_none());
         let live = shared.live_for("player").expect("live position recorded");
         assert_eq!(live.position_ms, 4_800);
+    }
+
+    fn live_position_at(state: &MonitorState, now: Instant) -> u64 {
+        lock_shared(&state.shared)
+            .live_for("player")
+            .expect("live position recorded")
+            .position_at(now)
+    }
+
+    #[test]
+    fn resuming_after_a_long_pause_keeps_the_live_position() {
+        let base = Instant::now();
+        let mut state = settled_monitor(45_000, base);
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+
+        for (ms, status) in [
+            (0, RawPlaybackStatus::Playing),
+            (500, RawPlaybackStatus::Paused),
+            (300_000, RawPlaybackStatus::Paused),
+            (300_500, RawPlaybackStatus::Playing),
+        ] {
+            apply_poll(
+                &mut state,
+                Some(&timeline(45_000)),
+                (status, 1.0),
+                TrackRead::Track(track("Song", Some(200_000))),
+                Duration::ZERO,
+                at(base, ms),
+                &tx,
+            );
+        }
+
+        assert_eq!(live_position_at(&state, at(base, 301_500)), 46_500);
+    }
+
+    #[test]
+    fn the_first_live_position_includes_the_sample_age() {
+        let base = Instant::now();
+        let mut state = settled_monitor(1_000, base);
+        let (tx, _rx) = tokio::sync::mpsc::channel(16);
+        let sample = TimelineSample {
+            sample_age: Some(Duration::from_secs(90)),
+            ..timeline(1_000)
+        };
+
+        apply_poll(
+            &mut state,
+            Some(&sample),
+            (RawPlaybackStatus::Playing, 1.0),
+            TrackRead::Track(track("Song", Some(200_000))),
+            Duration::ZERO,
+            base,
+            &tx,
+        );
+
+        assert_eq!(live_position_at(&state, base), 91_000);
+    }
+
+    #[test]
+    fn resuming_moves_a_pending_seek_forward() {
+        let base = Instant::now();
+        let mut state = settled_monitor(10_000, base);
+        state.previous.playback = PlaybackStatus::Paused;
+        arm_pending(
+            &mut state,
+            util::PendingSeek {
+                playing: false,
+                ..pending_seek(60_000, 10_000, base)
+            },
+        );
+        let (tx, mut rx) = tokio::sync::mpsc::channel(16);
+
+        for ms in [1_000, 3_000] {
+            drain(&mut rx);
+            apply_poll(
+                &mut state,
+                Some(&timeline(10_000)),
+                (RawPlaybackStatus::Playing, 1.0),
+                TrackRead::Track(track("Song", Some(200_000))),
+                Duration::ZERO,
+                at(base, ms),
+                &tx,
+            );
+        }
+
+        let events = drain(&mut rx);
+        assert!(
+            matches!(
+                events.last(),
+                Some(MediaEvent::PositionPoll { pos_ms: 62_000, .. })
+            ),
+            "{events:?}"
+        );
     }
 
     #[test]
