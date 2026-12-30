@@ -41,10 +41,14 @@ Press `?` inside the TUI to see this list rendered live.
 | `q` / `Ctrl+C` | Quit                                                           |
 
 Playback keys work with MPRIS players (Linux and BSD), SMTC players on
-Windows, MPD, and macOS. WebNowPlaying shows a "not supported" message, and you
-also get a message when a player refuses to skip or seek. On Windows, apps or
-browser pages that never report a playback position refuse seeking, and pages
-that report it only once can drift after a seek.
+Windows, MPD, macOS, and sites connected through WebNowPlaying. You get a
+message when a player refuses to skip or seek. On Windows, apps or browser pages
+that never report a playback position refuse seeking, and pages that report it
+only once can drift after a seek.
+
+WebNowPlaying seeks to whole seconds, so `g` can land up to a second before the
+line. A key only works where the extension supports it on that site; otherwise
+you see "Player command failed".
 
 On macOS the keys control the app macOS shows as Now Playing when
 `media-control` is installed, and Music or Spotify through AppleScript
