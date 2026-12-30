@@ -41,10 +41,14 @@ Press `?` inside the TUI to see this list rendered live.
 | `q` / `Ctrl+C` | Quit                                                           |
 
 Playback keys work with MPRIS players (Linux and BSD), SMTC players on
-Windows, and MPD. Other backends show a "not supported" message, and you also
-get one when a player refuses to skip or seek. On Windows, apps or browser
-pages that never report a playback position refuse seeking, and pages that
-report it only once can drift after a seek.
+Windows, MPD, and macOS. WebNowPlaying shows a "not supported" message, and you
+also get a message when a player refuses to skip or seek. On Windows, apps or
+browser pages that never report a playback position refuse seeking, and pages
+that report it only once can drift after a seek.
+
+On macOS the keys control the app macOS shows as Now Playing when
+`media-control` is installed, and Music or Spotify through AppleScript
+otherwise. The macOS keys have not been tried with real players yet.
 
 Stage keys only have an effect in the modes they tune: speed applies to
 cylinder and canvas3d; tilt, spawn height, and zoom apply to canvas3d only.
