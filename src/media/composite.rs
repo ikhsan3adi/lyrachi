@@ -396,11 +396,25 @@ async fn run_composite_arbiter(
     }
 }
 
+/// AppleScript polls lag behind MediaRemote events, so a pause would briefly
+/// hand the same player over to AppleScript.
+fn is_shadowed(states: &[BackendPlayerState], state: &BackendPlayerState) -> bool {
+    let Some(player) = &state.player else {
+        return false;
+    };
+    state.backend == BackendKind::AppleScript
+        && states
+            .iter()
+            .filter(|other| other.backend == BackendKind::MediaRemote)
+            .filter_map(|other| other.player.as_ref())
+            .any(|other| other.id == player.id)
+}
+
 fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Option<usize> {
     let mut best: Option<(usize, &BackendPlayerState)> = None;
 
     for (idx, state) in states.iter().enumerate() {
-        if state.player.is_none() {
+        if state.player.is_none() || is_shadowed(states, state) {
             continue;
         }
 
@@ -438,6 +452,7 @@ fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Optio
     // paused player.
     let keeps_current = |idx: &usize| {
         states[*idx].player.is_some()
+            && !is_shadowed(states, &states[*idx])
             && best_state.playback != PlaybackStatus::Playing
             && states[*idx].playback == best_state.playback
     };
@@ -512,6 +527,35 @@ mod tests {
         states[0].playback = PlaybackStatus::Paused;
         states[1].player = None;
         assert_eq!(select_winner(&states, Some(1)), Some(0));
+    }
+
+    #[test]
+    fn applescript_never_takes_over_a_player_mediaremote_reports() {
+        let now = Instant::now();
+        let state = |backend, id: &str, playback| BackendPlayerState {
+            player: Some(PlayerSnapshot {
+                id: id.to_string(),
+                kind: PlayerKind::Native,
+                backend,
+            }),
+            playback,
+            ..BackendPlayerState::new(backend, now)
+        };
+        let mut states = [
+            state(BackendKind::MediaRemote, "spotify", PlaybackStatus::Paused),
+            state(BackendKind::AppleScript, "spotify", PlaybackStatus::Playing),
+        ];
+
+        assert_eq!(select_winner(&states, Some(0)), Some(0));
+        states[1].playback = PlaybackStatus::Paused;
+        assert_eq!(select_winner(&states, Some(1)), Some(0));
+
+        states[1] = state(BackendKind::AppleScript, "music", PlaybackStatus::Playing);
+        assert_eq!(select_winner(&states, Some(0)), Some(1));
+
+        states[1] = state(BackendKind::AppleScript, "spotify", PlaybackStatus::Playing);
+        states[0].player = None;
+        assert_eq!(select_winner(&states, Some(0)), Some(1));
     }
 
     #[tokio::test]
