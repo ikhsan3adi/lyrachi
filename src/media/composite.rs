@@ -110,13 +110,21 @@ impl MediaBackend for CompositeBackend {
                 return Err(MediaError::Unsupported);
             }
 
-            let probe_futs = self
+            let (fallback, primary): (Vec<_>, Vec<_>) = self
                 .backends
                 .iter()
-                .map(|b| b.probe(player_filter))
-                .collect::<Vec<_>>();
-
-            let results = join_all(probe_futs).await;
+                .partition(|backend| backend.kind() == BackendKind::AppleScript);
+            let mut results =
+                join_all(primary.iter().map(|backend| backend.probe(player_filter))).await;
+            let has_mediaremote = primary.iter().zip(&results).any(|(backend, result)| {
+                backend.kind() == BackendKind::MediaRemote && result.is_ok()
+            });
+            // Asking Music or Spotify can raise a permission dialog.
+            if !has_mediaremote {
+                results.extend(
+                    join_all(fallback.iter().map(|backend| backend.probe(player_filter))).await,
+                );
+            }
 
             let mut best_snapshot: Option<MediaSnapshot> = None;
             let mut first_error: Option<MediaError> = None;
@@ -396,11 +404,25 @@ async fn run_composite_arbiter(
     }
 }
 
+/// AppleScript polls lag behind MediaRemote events, so a pause would briefly
+/// hand the same player over to AppleScript.
+fn is_shadowed(states: &[BackendPlayerState], state: &BackendPlayerState) -> bool {
+    let Some(player) = &state.player else {
+        return false;
+    };
+    state.backend == BackendKind::AppleScript
+        && states
+            .iter()
+            .filter(|other| other.backend == BackendKind::MediaRemote)
+            .filter_map(|other| other.player.as_ref())
+            .any(|other| other.id == player.id)
+}
+
 fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Option<usize> {
     let mut best: Option<(usize, &BackendPlayerState)> = None;
 
     for (idx, state) in states.iter().enumerate() {
-        if state.player.is_none() {
+        if state.player.is_none() || is_shadowed(states, state) {
             continue;
         }
 
@@ -438,6 +460,7 @@ fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Optio
     // paused player.
     let keeps_current = |idx: &usize| {
         states[*idx].player.is_some()
+            && !is_shadowed(states, &states[*idx])
             && best_state.playback != PlaybackStatus::Playing
             && states[*idx].playback == best_state.playback
     };
@@ -512,6 +535,35 @@ mod tests {
         states[0].playback = PlaybackStatus::Paused;
         states[1].player = None;
         assert_eq!(select_winner(&states, Some(1)), Some(0));
+    }
+
+    #[test]
+    fn applescript_never_takes_over_a_player_mediaremote_reports() {
+        let now = Instant::now();
+        let state = |backend, id: &str, playback| BackendPlayerState {
+            player: Some(PlayerSnapshot {
+                id: id.to_string(),
+                kind: PlayerKind::Native,
+                backend,
+            }),
+            playback,
+            ..BackendPlayerState::new(backend, now)
+        };
+        let mut states = [
+            state(BackendKind::MediaRemote, "spotify", PlaybackStatus::Paused),
+            state(BackendKind::AppleScript, "spotify", PlaybackStatus::Playing),
+        ];
+
+        assert_eq!(select_winner(&states, Some(0)), Some(0));
+        states[1].playback = PlaybackStatus::Paused;
+        assert_eq!(select_winner(&states, Some(1)), Some(0));
+
+        states[1] = state(BackendKind::AppleScript, "music", PlaybackStatus::Playing);
+        assert_eq!(select_winner(&states, Some(0)), Some(1));
+
+        states[1] = state(BackendKind::AppleScript, "spotify", PlaybackStatus::Playing);
+        states[0].player = None;
+        assert_eq!(select_winner(&states, Some(0)), Some(1));
     }
 
     #[tokio::test]
@@ -828,6 +880,55 @@ mod tests {
             !players.contains(&"spotify"),
             "spotify should have been filtered out"
         );
+    }
+
+    struct NoMediaRemote;
+
+    impl MediaBackend for NoMediaRemote {
+        fn kind(&self) -> BackendKind {
+            BackendKind::MediaRemote
+        }
+
+        fn probe<'a>(
+            &'a self,
+            _player_filter: Option<&'a str>,
+        ) -> BoxFuture<'a, Result<MediaSnapshot, MediaError>> {
+            Box::pin(async { Err(MediaError::Unsupported) })
+        }
+
+        fn start_monitor<'a>(
+            &'a self,
+            _player_filter: Option<String>,
+            _tx: mpsc::Sender<MediaEvent>,
+            _cancel: CancellationToken,
+        ) -> BoxFuture<'a, Result<JoinHandle<()>, MediaError>> {
+            Box::pin(async { Err(MediaError::Unsupported) })
+        }
+    }
+
+    #[tokio::test]
+    async fn the_probe_asks_applescript_only_without_mediaremote() {
+        let applescript = || {
+            FakeBackend::new(BackendKind::AppleScript, vec![]).with_snapshot(MediaSnapshot {
+                player: Some(PlayerSnapshot {
+                    id: "music".to_string(),
+                    kind: PlayerKind::Native,
+                    backend: BackendKind::AppleScript,
+                }),
+                playback: PlaybackStatus::Playing,
+                backend: BackendKind::AppleScript,
+                ..MediaSnapshot::default()
+            })
+        };
+
+        let idle = FakeBackend::new(BackendKind::MediaRemote, vec![]);
+        let composite = CompositeBackend::new(vec![Arc::new(idle), Arc::new(applescript())]);
+        assert_eq!(composite.probe(None).await.unwrap().player, None);
+
+        let composite =
+            CompositeBackend::new(vec![Arc::new(NoMediaRemote), Arc::new(applescript())]);
+        let snapshot = composite.probe(None).await.unwrap();
+        assert_eq!(snapshot.backend, BackendKind::AppleScript);
     }
 
     #[tokio::test]

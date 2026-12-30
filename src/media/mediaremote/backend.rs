@@ -7,6 +7,8 @@
 //! `NoPlayer` is emitted so the UI does not keep a stale track.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use tokio::sync::mpsc;
@@ -16,12 +18,16 @@ use tokio_util::sync::CancellationToken;
 use crate::core::clock::PlaybackStatus;
 use crate::media::composite::{ExponentialBackoff, jitter_seed, player_matches};
 use crate::media::diff::{PollState, diff};
+use crate::media::mediaremote::control::{self, SeekMemory};
 use crate::media::mediaremote::parse::{self, Outcome, Poll};
 use crate::media::mediaremote::stream::{
     GET_ARGS, NextLine, ProcessFactory, StreamFactory, StreamSource, capture_frames, find_binary,
     run_once,
 };
-use crate::media::{BackendKind, BoxFuture, MediaBackend, MediaError, MediaEvent, MediaSnapshot};
+use crate::media::{
+    BackendKind, BoxFuture, ControlError, MediaBackend, MediaError, MediaEvent, MediaSnapshot,
+    PlayerCommand, PlayerSnapshot,
+};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 const RECV_SLICE: Duration = Duration::from_millis(200);
@@ -29,7 +35,20 @@ const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const DEBUG_FRAMES: usize = 5;
 
-pub struct MediaRemoteBackend;
+pub struct MediaRemoteBackend {
+    seeks: SeekMemory,
+    live: Arc<AtomicBool>,
+}
+
+impl MediaRemoteBackend {
+    /// `live` tells the AppleScript fallback whether this backend is working.
+    pub fn new(live: Arc<AtomicBool>) -> Self {
+        Self {
+            seeks: SeekMemory::default(),
+            live,
+        }
+    }
+}
 
 impl MediaBackend for MediaRemoteBackend {
     fn kind(&self) -> BackendKind {
@@ -67,23 +86,43 @@ impl MediaBackend for MediaRemoteBackend {
                     ))
                 })??;
             let factory = ProcessFactory { binary };
+            let live = Arc::clone(&self.live);
+            live.store(true, Ordering::Relaxed);
             Ok(tokio::spawn(async move {
+                let loop_live = Arc::clone(&live);
                 let result = tokio::task::spawn_blocking(move || {
                     monitor_loop(
                         player_filter,
                         tx,
                         cancel,
                         &factory,
+                        &loop_live,
                         BACKOFF_INITIAL,
                         BACKOFF_MAX,
                     )
                 })
                 .await;
+                live.store(false, Ordering::Relaxed);
                 if let Err(error) = result {
                     tracing::warn!(%error, "mediaremote monitor stopped");
                 }
             }))
         })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(control::control(player, command, self.seeks.clone()))
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(control::position_after_seek(player, self.seeks.clone()))
     }
 }
 
@@ -149,6 +188,7 @@ fn monitor_loop(
     tx: mpsc::Sender<MediaEvent>,
     cancel: CancellationToken,
     factory: &dyn StreamFactory,
+    live: &AtomicBool,
     backoff_initial: Duration,
     backoff_max: Duration,
 ) {
@@ -165,6 +205,7 @@ fn monitor_loop(
                     &cancel,
                     &mut previous,
                     &mut backoff,
+                    live,
                 ) {
                     source.shutdown();
                     return;
@@ -173,6 +214,7 @@ fn monitor_loop(
             }
             Err(error) => tracing::warn!(%error, "mediaremote: stream failed to start"),
         }
+        live.store(false, Ordering::Relaxed);
 
         if previous.player.is_some() {
             previous = PollState::default();
@@ -196,6 +238,7 @@ fn consume_stream(
     cancel: &CancellationToken,
     previous: &mut PollState,
     backoff: &mut ExponentialBackoff,
+    live: &AtomicBool,
 ) -> bool {
     loop {
         if cancel.is_cancelled() {
@@ -207,12 +250,14 @@ fn consume_stream(
             NextLine::Line(line) => match parse::parse_line(&line) {
                 Outcome::Skip => {}
                 Outcome::NoPlayer => {
+                    live.store(true, Ordering::Relaxed);
                     backoff.reset();
                     if !finish_without_player(previous, tx) {
                         return false;
                     }
                 }
                 Outcome::Poll(poll) => {
+                    live.store(true, Ordering::Relaxed);
                     backoff.reset();
                     if !player_matches(&poll.player.id, filter) {
                         if !finish_without_player(previous, tx) {
@@ -307,8 +352,8 @@ pub fn debug_dump() -> DebugDump {
 #[cfg(test)]
 mod tests {
     use std::collections::VecDeque;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicUsize;
 
     use super::*;
 
@@ -376,6 +421,15 @@ mod tests {
         filter: Option<&str>,
         cancel: CancellationToken,
     ) -> (mpsc::Receiver<MediaEvent>, std::thread::JoinHandle<()>) {
+        run_monitor_with(factory, filter, cancel, Arc::default())
+    }
+
+    fn run_monitor_with(
+        factory: Arc<FakeFactory>,
+        filter: Option<&str>,
+        cancel: CancellationToken,
+        live: Arc<AtomicBool>,
+    ) -> (mpsc::Receiver<MediaEvent>, std::thread::JoinHandle<()>) {
         let (tx, rx) = mpsc::channel(64);
         let filter = filter.map(str::to_string);
         let handle = std::thread::spawn(move || {
@@ -384,6 +438,7 @@ mod tests {
                 tx,
                 cancel,
                 factory.as_ref(),
+                &live,
                 Duration::from_millis(5),
                 Duration::from_millis(20),
             );
@@ -450,6 +505,39 @@ mod tests {
 
         cancel.cancel();
         let _ = handle.join();
+    }
+
+    #[test]
+    fn a_stream_is_live_from_its_first_frame_until_it_ends() {
+        let live = AtomicBool::new(false);
+        let shutdowns = Arc::default();
+        let (tx, _rx) = mpsc::channel(8);
+        let cancel = CancellationToken::new();
+        let mut source = ScriptedSource {
+            lines: VecDeque::from([frame("Song", 0, true)]),
+            shutdowns,
+        };
+        consume_stream(
+            &mut source,
+            None,
+            &tx,
+            &cancel,
+            &mut PollState::default(),
+            &mut ExponentialBackoff::default(),
+            &live,
+        );
+        assert!(live.load(Ordering::Relaxed));
+
+        let live = Arc::new(live);
+        let factory = Arc::new(FakeFactory::new(vec![]));
+        let (_rx, handle) = run_monitor_with(factory, None, cancel.clone(), Arc::clone(&live));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while live.load(Ordering::Relaxed) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!live.load(Ordering::Relaxed));
+        cancel.cancel();
+        handle.join().unwrap();
     }
 
     #[tokio::test]

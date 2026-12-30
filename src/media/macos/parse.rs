@@ -47,6 +47,14 @@ impl PlayerId {
         }
     }
 
+    /// Name used by both `pgrep` and `tell application`.
+    pub fn process_name(self) -> &'static str {
+        match self {
+            Self::Music => "Music",
+            Self::Spotify => "Spotify",
+        }
+    }
+
     pub fn snapshot(self, backend: BackendKind) -> PlayerSnapshot {
         PlayerSnapshot {
             id: self.as_str().to_string(),
@@ -259,11 +267,24 @@ pub fn parse_time_string(raw: &str) -> Option<u64> {
 
 /// Pick the row the TUI should follow: best playback status wins, and the
 /// stable script order (Music before Spotify) breaks ties. Error rows rank
-/// last so a denied player never shadows a working one.
-pub fn select_player<'a>(rows: &'a [ParsedRow], filter: Option<&str>) -> Option<&'a ParsedRow> {
-    rows.iter()
-        .filter(|row| player_matches(row.player.as_str(), filter))
-        .min_by_key(|row| row.state.rank())
+/// last so a denied player never shadows a working one. A `followed` player
+/// keeps its place against an equal one unless that one is playing.
+pub fn select_player<'a>(
+    rows: &'a [ParsedRow],
+    filter: Option<&str>,
+    followed: Option<PlayerId>,
+) -> Option<&'a ParsedRow> {
+    let candidates = || {
+        rows.iter()
+            .filter(|row| player_matches(row.player.as_str(), filter))
+    };
+    let best = candidates().min_by_key(|row| row.state.rank())?;
+    if best.state == RowState::Playing {
+        return Some(best);
+    }
+    candidates()
+        .find(|row| Some(row.player) == followed && row.state.rank() == best.state.rank())
+        .or(Some(best))
 }
 
 /// Poll interval for a selected row's state.
@@ -503,19 +524,44 @@ mod tests {
 
         let rows = vec![paused, spotify.clone()];
         assert_eq!(
-            select_player(&rows, None).unwrap().player,
+            select_player(&rows, None, None).unwrap().player,
             PlayerId::Spotify
         );
 
         let rows = vec![music.clone(), spotify.clone()];
-        assert_eq!(select_player(&rows, None).unwrap().player, PlayerId::Music);
+        assert_eq!(
+            select_player(&rows, None, None).unwrap().player,
+            PlayerId::Music
+        );
 
         let rows = vec![music.clone(), spotify];
         assert_eq!(
-            select_player(&rows, Some("spot")).unwrap().player,
+            select_player(&rows, Some("spot"), None).unwrap().player,
             PlayerId::Spotify
         );
-        assert!(select_player(&rows, Some("mpv")).is_none());
+        assert!(select_player(&rows, Some("mpv"), None).is_none());
+    }
+
+    #[test]
+    fn a_followed_player_survives_a_pause() {
+        let paused = |player: &str| {
+            row(&["paused", "1", "200", "", "A", "B", "", ""]
+                .iter()
+                .fold(player.to_string(), |line, field| {
+                    format!("{line}{FIELD_SEP}{field}")
+                }))
+        };
+        let mut rows = vec![paused("music"), paused("spotify")];
+        let followed = Some(PlayerId::Spotify);
+        assert_eq!(
+            select_player(&rows, None, followed).unwrap().player,
+            PlayerId::Spotify
+        );
+        rows[0].state = RowState::Playing;
+        assert_eq!(
+            select_player(&rows, None, followed).unwrap().player,
+            PlayerId::Music
+        );
     }
 
     #[test]

@@ -21,6 +21,8 @@ pub mod mpd;
     target_os = "dragonfly"
 ))]
 pub mod mpris;
+#[cfg(any(target_os = "windows", target_os = "macos", test))]
+pub mod seek;
 #[cfg(any(target_os = "windows", test))]
 pub mod smtc;
 pub mod webnowplaying;

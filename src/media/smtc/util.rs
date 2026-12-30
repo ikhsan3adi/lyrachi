@@ -4,6 +4,7 @@
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::core::clock::PlaybackStatus;
+use crate::media::seek::extrapolate_position;
 
 /// Ticks between the WinRT epoch (1601-01-01) and the Unix epoch.
 const TICKS_BETWEEN_1601_AND_EPOCH: i64 = 11_644_473_600_000_000;
@@ -100,16 +101,6 @@ pub fn timeline_duration_ms(start_ticks: i64, end_ticks: i64) -> Option<u64> {
     (span > 0)
         .then(|| ticks_to_ms(span))
         .filter(|duration_ms| *duration_ms <= MAX_DURATION_MS)
-}
-
-/// Sanitize a playback rate reported by a player: non-finite or non-positive
-/// values fall back to 1.0.
-pub fn safe_rate(rate: f64) -> f64 {
-    if rate.is_finite() && rate > 0.0 {
-        rate
-    } else {
-        1.0
-    }
 }
 
 /// Whether a session looks like the player never reports a timeline: active
@@ -210,21 +201,6 @@ pub const SEEK_CONFIRM_TOLERANCE_MS: u64 = 1_500;
 /// players push their timeline only every ~3 seconds.
 pub const SEEK_PENDING_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Extrapolate a published position across `age` of playback. Paused and
-/// stopped positions stay where they were published.
-pub fn extrapolate_position(
-    position_ms: u64,
-    age: Duration,
-    status: PlaybackStatus,
-    rate: f64,
-) -> u64 {
-    if status != PlaybackStatus::Playing {
-        return position_ms;
-    }
-    let advance_ms = age.as_secs_f64() * safe_rate(rate) * 1_000.0;
-    position_ms.saturating_add(advance_ms.round() as u64)
-}
-
 /// Latest position the monitor believes for the followed player.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LivePosition {
@@ -257,11 +233,6 @@ impl LivePosition {
             ..sample
         }
     }
-}
-
-/// Target for a relative seek, stopping at the song start.
-pub fn relative_seek_target(current_ms: u64, delta_ms: i64) -> u64 {
-    current_ms.saturating_add_signed(delta_ms)
 }
 
 /// Clamp a seek target into the player's advertised range. Zero or absent
@@ -496,17 +467,6 @@ mod tests {
     }
 
     #[test]
-    fn falls_back_to_unit_rate_for_bogus_values() {
-        assert_eq!(safe_rate(1.0), 1.0);
-        assert_eq!(safe_rate(0.5), 0.5);
-        assert_eq!(safe_rate(2.0), 2.0);
-        assert_eq!(safe_rate(0.0), 1.0);
-        assert_eq!(safe_rate(-1.0), 1.0);
-        assert_eq!(safe_rate(f64::NAN), 1.0);
-        assert_eq!(safe_rate(f64::INFINITY), 1.0);
-    }
-
-    #[test]
     fn flags_sessions_whose_timeline_is_never_reported() {
         assert!(timeline_is_unreported(RawPlaybackStatus::Playing, 0, None));
         assert!(timeline_is_unreported(RawPlaybackStatus::Paused, 0, None));
@@ -738,32 +698,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn extrapolates_only_while_playing() {
-        let age = Duration::from_millis(500);
-        assert_eq!(
-            extrapolate_position(10_000, age, PlaybackStatus::Playing, 1.0),
-            10_500
-        );
-        assert_eq!(
-            extrapolate_position(10_000, age, PlaybackStatus::Playing, 2.0),
-            11_000
-        );
-        assert_eq!(
-            extrapolate_position(10_000, age, PlaybackStatus::Paused, 2.0),
-            10_000
-        );
-        assert_eq!(
-            extrapolate_position(10_000, age, PlaybackStatus::Stopped, 2.0),
-            10_000
-        );
-        // A bogus rate falls back to 1.0.
-        assert_eq!(
-            extrapolate_position(10_000, age, PlaybackStatus::Playing, 0.0),
-            10_500
-        );
-    }
-
     fn live(position_ms: u64, at: Instant, playback: PlaybackStatus) -> LivePosition {
         LivePosition {
             player_id: "player".to_string(),
@@ -824,14 +758,6 @@ mod tests {
         seek.set_playing(false, at(4_000));
         assert_eq!(seek.expected_position(at(4_500)), 62_000);
         assert!(seek.is_expired(at(5_000)), "the timeout keeps its start");
-    }
-
-    #[test]
-    fn a_relative_seek_stops_at_the_song_start() {
-        assert_eq!(relative_seek_target(10_000, 5_000), 15_000);
-        assert_eq!(relative_seek_target(10_000, -5_000), 5_000);
-        assert_eq!(relative_seek_target(3_000, -5_000), 0);
-        assert_eq!(relative_seek_target(u64::MAX, 5_000), u64::MAX);
     }
 
     #[test]

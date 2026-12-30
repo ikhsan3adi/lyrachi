@@ -14,7 +14,7 @@ use super::backend::{
 use super::com::spawn_mta;
 use super::util::{self, PendingSeek, PlayPauseAction, RawPlaybackStatus};
 use crate::core::clock::PlaybackStatus;
-use crate::media::{ControlError, PlayerCommand, PlayerSnapshot, TrackMeta};
+use crate::media::{ControlError, PlayerCommand, PlayerSnapshot, TrackMeta, seek};
 
 /// How long a single player command may take before it counts as failed.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(1);
@@ -158,7 +158,7 @@ fn seek_by(
     let (timeline, raw, rate) = seekable_timeline(session)?;
     let now = Instant::now();
     let current_ms = current_position(player, shared, &timeline, raw, rate, now);
-    let target_ms = util::relative_seek_target(current_ms, delta_ms);
+    let target_ms = seek::relative_seek_target(current_ms, delta_ms);
     let (min_ms, max_ms) = seek_range(session);
     let target_ms = util::clamp_seek_target(target_ms, min_ms, max_ms, timeline.duration_ms);
     let status = effective_status(raw, player, shared);
@@ -224,7 +224,7 @@ fn current_position(
         return live.position_at(now);
     }
     let status = util::map_status(raw).unwrap_or(PlaybackStatus::Stopped);
-    util::extrapolate_position(
+    seek::extrapolate_position(
         timeline.position_ms,
         timeline.sample_age.unwrap_or(Duration::ZERO),
         status,
@@ -253,7 +253,7 @@ fn issue_seek(
         requested_at,
         anchored_at: requested_at,
         playing: status == PlaybackStatus::Playing,
-        rate: util::safe_rate(rate),
+        rate: seek::safe_rate(rate),
     });
     Ok(())
 }
@@ -304,7 +304,7 @@ fn read_position_now(player_id: &str) -> Result<Option<u64>, ControlError> {
     };
     let (raw, rate) = read_playback(&info.session);
     let status = util::map_status(raw).unwrap_or(PlaybackStatus::Stopped);
-    Ok(Some(util::extrapolate_position(
+    Ok(Some(seek::extrapolate_position(
         timeline.position_ms,
         timeline.sample_age.unwrap_or(Duration::ZERO),
         status,

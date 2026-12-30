@@ -114,15 +114,92 @@ pub fn script_for(players: &[PlayerId]) -> String {
         .join(&format!(" & \"{}\" & ", ROW_SEP));
     script.push_str("set out to ");
     script.push_str(&joined);
-    script.push_str("\nreturn out\n");
+    script.push_str("\nreturn out\nend timeout\n");
     let field_sep = FIELD_SEP.to_string();
     let row_sep = ROW_SEP.to_string();
     script.replace("@FS@", &field_sep).replace("@RS@", &row_sep)
 }
 
+/// Shorter than the caller's process timeout, so the script reports a stuck
+/// player itself.
+const COMMAND_TIMEOUT_SECS: u32 = 4;
+
+pub fn command_script(player: PlayerId, verb: &str) -> String {
+    let app = player.process_name();
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\" to {verb}\n\
+         end timeout\n"
+    )
+}
+
+/// Seek by or to `ms`. The value stays a whole number until AppleScript
+/// divides it, because decimal separators depend on the system language.
+pub fn seek_script(player: PlayerId, ms: i64, relative: bool) -> String {
+    let app = player.process_name();
+    let from = if relative { "(player position) + " } else { "" };
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\"\n\
+         \t\tset newPosition to {from}({ms} / 1000)\n\
+         \t\tif newPosition < 0 then set newPosition to 0\n\
+         \t\tset player position to newPosition\n\
+         \tend tell\n\
+         end timeout\n"
+    )
+}
+
+pub fn position_script(player: PlayerId) -> String {
+    let app = player.process_name();
+    format!(
+        "with timeout of {COMMAND_TIMEOUT_SECS} seconds\n\
+         \ttell application \"{app}\" to return ((player position) * 1000) as integer\n\
+         end timeout\n"
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn seek_scripts_carry_whole_milliseconds() {
+        let back = seek_script(PlayerId::Spotify, -5_000, true);
+        assert!(back.contains("tell application \"Spotify\""));
+        assert!(back.contains("set newPosition to (player position) + (-5000 / 1000)"));
+
+        let jump = seek_script(PlayerId::Music, 61_400, false);
+        assert!(jump.contains("set newPosition to (61400 / 1000)"));
+    }
+
+    #[test]
+    fn every_script_closes_its_blocks() {
+        let both = [PlayerId::Music, PlayerId::Spotify];
+        for script in [
+            script_for(&both),
+            command_script(PlayerId::Music, "playpause"),
+            seek_script(PlayerId::Spotify, 5_000, true),
+            position_script(PlayerId::Music),
+        ] {
+            let count = |prefix: &str| {
+                script
+                    .lines()
+                    .filter(|line| line.trim().starts_with(prefix))
+                    .count()
+            };
+            let one_line_tells = script
+                .lines()
+                .filter(|line| line.contains("tell application") && !line.ends_with('"'))
+                .count();
+            assert_eq!(count("with timeout"), count("end timeout"), "{script}");
+            assert_eq!(count("try"), count("end try"), "{script}");
+            assert_eq!(
+                count("tell ") - one_line_tells,
+                count("end tell"),
+                "{script}"
+            );
+        }
+    }
 
     #[test]
     fn single_player_script_contains_one_block() {

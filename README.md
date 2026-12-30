@@ -57,7 +57,7 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals.
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
-- Playback keys for MPRIS players, Windows SMTC players, and MPD: play, pause, skip, and seek without leaving the lyrics.
+- Playback keys on Linux, Windows, macOS, and MPD: play, pause, skip, and seek without leaving the lyrics.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
 - Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
 - Translation and romanization rows you can cycle at runtime with `a`.
@@ -69,8 +69,8 @@ Playback comes from the player, not from Lyrachi. Supported today:
 
 - **MPRIS** on Linux and the BSDs: any player that implements the standard (mpv, Spotify desktop, Firefox, Chromium, Strawberry, and most others).
 - **SMTC** on Windows 10 (1809+) and Windows 11: any app that reports to System Media Transport Controls — Spotify desktop, Media Player, browsers, and most native players. Run `lyrachi debug smtc` to list the sessions Lyrachi can see.
-- **MediaRemote** on macOS: whatever macOS reports as Now Playing (Music.app, Spotify desktop, browsers, native players) through the optional [`media-control`](https://formulae.brew.sh/formula/media-control) CLI. Install it with `brew install media-control`; updates arrive as an event stream and the adapter supplies its own sample timestamps. Run `lyrachi debug mediaremote` to dump the payload and raw frames. Compile-tested; runtime verification on real hardware is still pending.
-- **AppleScript** on macOS, used when MediaRemote is unavailable: Music.app and Spotify desktop through one-shot `osascript` polls. The first call may raise the macOS Automation consent dialog, and the permission is attributed to the terminal app you run Lyrachi from, not to Lyrachi itself. Run `lyrachi debug applescript` to dump what Lyrachi sees. Compile-tested; runtime verification on real hardware is still pending.
+- **MediaRemote** on macOS: whatever macOS reports as Now Playing (Music.app, Spotify desktop, browsers, native players) through the optional [`media-control`](https://formulae.brew.sh/formula/media-control) CLI. Install it with `brew install media-control`; updates arrive as an event stream and the adapter supplies its own sample timestamps. Run `lyrachi debug mediaremote` to dump the payload and raw frames. Tested with a stand-in player, not with real ones yet.
+- **AppleScript** on macOS, used when MediaRemote is unavailable: Music.app and Spotify desktop through one-shot `osascript` polls. The first call may raise the macOS Automation consent dialog, and the permission is attributed to the terminal app you run Lyrachi from, not to Lyrachi itself. Run `lyrachi debug applescript` to dump what Lyrachi sees. Not tried with real players yet.
 - **MPD** over TCP, disabled by default and enabled under `[media.mpd]`.
 - **WebNowPlaying**: a local WebSocket bridge for the browser extension, enabled under `[media.webnowplaying]`.
 
@@ -132,7 +132,7 @@ The essentials:
 | Key             | Action                                                          |
 | --------------- | --------------------------------------------------------------- |
 | `?`             | Help overlay with every binding, grouped by mode                |
-| `Space`         | Play or pause (MPRIS, SMTC and MPD)                             |
+| `Space`         | Play or pause                                                   |
 | `n` / `p`       | Next / previous track                                           |
 | `Left`, `Right` | Seek back / forward 5 seconds                                   |
 | `o`             | Line list: sync lyrics to a tapped line, or jump to it with `g` |
@@ -200,7 +200,7 @@ Eight builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`,
 
 ## Limitations
 
-- The macOS backends are compile-tested only; they have not been verified on real hardware yet.
+- The macOS backends have not been tried with real players yet. The MediaRemote path, including its playback keys, was tested on a macOS CI machine with a stand-in player; the AppleScript path was only checked to compile against Music and Spotify.
 - The MediaRemote path follows only the single source macOS selects as Now Playing, and it depends on `media-control`, whose adapter API may change between minor releases. When the binary is missing or the stream fails, Lyrachi falls back to AppleScript.
 - Spotify's position can freeze during crossfade, and its seconds-versus-milliseconds reporting is decided by a heuristic that real-world dumps may correct.
 - Selecting `media.backends = ["applescript"]` on a non-macOS platform warns and drops the entry, which leaves the backend allowlist empty (every supported backend enabled).
@@ -214,7 +214,7 @@ Eight builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`,
 
 ## Roadmap
 
-- **macOS**: runtime verification of the MediaRemote and AppleScript backends on real hardware.
+- **macOS**: trying the MediaRemote and AppleScript backends, including the playback keys, with real players.
 
 After that, the visual era: broader visual and UI polish, more built-in color schemes, album artwork with dynamic accent colors, and big-text glyphs for more scripts such as Arabic and Thai.
 A spectrum visualizer and beat-synced animation are planned further out.
