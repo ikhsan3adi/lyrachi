@@ -42,6 +42,27 @@ pub struct Update {
     pub active_at: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Command {
+    SetPlaying(bool),
+    Previous,
+    Next,
+    SetPosition { secs: u64 },
+}
+
+impl Command {
+    pub fn encode(self, player: u64, event_id: u64) -> String {
+        let action = match self {
+            Self::SetPlaying(true) => "0 0".to_string(),
+            Self::SetPlaying(false) => "0 1".to_string(),
+            Self::Previous => "1".to_string(),
+            Self::Next => "2".to_string(),
+            Self::SetPosition { secs } => format!("3 {secs}"),
+        };
+        format!("{player} {event_id} {action}")
+    }
+}
+
 /// Returns `None` for messages Lyrachi has no use for and for malformed ones.
 pub fn parse(message: &str) -> Option<Message> {
     let (kind, rest) = message.split_once(' ')?;
@@ -201,6 +222,19 @@ mod tests {
                     succeeded
                 })
             );
+        }
+    }
+
+    #[test]
+    fn writes_commands_the_extension_answered() {
+        for (command, expected) in [
+            (Command::SetPlaying(false), "12 7 0 1"),
+            (Command::SetPlaying(true), "12 7 0 0"),
+            (Command::Previous, "12 7 1"),
+            (Command::Next, "12 7 2"),
+            (Command::SetPosition { secs: 61 }, "12 7 3 61"),
+        ] {
+            assert_eq!(command.encode(12, 7), expected);
         }
     }
 

@@ -3,15 +3,17 @@
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 use super::position::Position;
-use super::protocol::{Message, Update};
+use super::protocol::{Command, Message, Update};
 use crate::core::clock::PlaybackStatus;
 use crate::media::composite::player_matches;
 use crate::media::diff::{PollState, diff};
-use crate::media::{BackendKind, MediaEvent, PlayerKind, PlayerSnapshot, TrackMeta};
+use crate::media::{
+    BackendKind, ControlError, MediaEvent, PlayerCommand, PlayerKind, PlayerSnapshot, TrackMeta,
+};
 
 /// Sites fill in a new song over several samples, the duration often last.
 const TRACK_SETTLE: Duration = Duration::from_millis(300);
@@ -20,8 +22,32 @@ const DURATION_TOLERANCE_MS: u64 = 2_000;
 
 #[derive(Debug)]
 pub enum Input {
-    Message { connection: u64, message: Message },
-    Disconnected { connection: u64 },
+    Connected {
+        connection: u64,
+        outgoing: mpsc::Sender<String>,
+    },
+    Message {
+        connection: u64,
+        message: Message,
+    },
+    Disconnected {
+        connection: u64,
+    },
+    Command {
+        player: PlayerSnapshot,
+        command: PlayerCommand,
+        reply: Reply,
+    },
+}
+
+type Reply = oneshot::Sender<Result<(), ControlError>>;
+
+/// A command the extension has not answered yet.
+#[derive(Debug)]
+struct Pending {
+    key: Key,
+    command: Command,
+    reply: Reply,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -59,6 +85,10 @@ struct Player {
     duration_secs: Stamped<u64>,
     playing: Stamped<bool>,
     volume: Stamped<u64>,
+    can_set_state: Stamped<bool>,
+    can_skip_previous: Stamped<bool>,
+    can_skip_next: Stamped<bool>,
+    can_set_position: Stamped<bool>,
     position_at: u64,
     position: Position,
     active_at: u64,
@@ -75,6 +105,10 @@ impl Player {
             duration_secs: Stamped::default(),
             playing: Stamped::default(),
             volume: Stamped::default(),
+            can_set_state: Stamped::default(),
+            can_skip_previous: Stamped::default(),
+            can_skip_next: Stamped::default(),
+            can_set_position: Stamped::default(),
             position_at: 0,
             position: Position::new(now),
             active_at: 0,
@@ -92,6 +126,10 @@ impl Player {
         self.album.set(update.album, at);
         self.duration_secs.set(update.duration_secs, at);
         self.volume.set(update.volume, at);
+        self.can_set_state.set(update.can_set_state, at);
+        self.can_skip_previous.set(update.can_skip_previous, at);
+        self.can_skip_next.set(update.can_skip_next, at);
+        self.can_set_position.set(update.can_set_position, at);
 
         let playing = update
             .playback
@@ -105,6 +143,46 @@ impl Player {
             self.position_at = at;
             self.position.observe(secs, now);
         }
+    }
+
+    fn command(&self, command: &PlayerCommand, now: Instant) -> Result<Command, ControlError> {
+        let allowed = |flag: &Stamped<bool>, action| {
+            flag.value
+                .then_some(())
+                .ok_or(ControlError::NotAllowed(action))
+        };
+        // The extension only seeks to whole seconds.
+        let secs = match command {
+            PlayerCommand::PlayPause => {
+                allowed(&self.can_set_state, "remote control")?;
+                return Ok(Command::SetPlaying(!self.playing.value));
+            }
+            PlayerCommand::Next => {
+                allowed(&self.can_skip_next, "skipping forward")?;
+                return Ok(Command::Next);
+            }
+            PlayerCommand::Previous => {
+                allowed(&self.can_skip_previous, "skipping back")?;
+                return Ok(Command::Previous);
+            }
+            PlayerCommand::SeekBy { delta_ms } => {
+                let target_ms = self.position.at(now).saturating_add_signed(*delta_ms);
+                target_ms.saturating_add(500) / 1_000
+            }
+            PlayerCommand::SeekTo { position_ms, track } => {
+                if !self.track().is_same_song(track) {
+                    return Err(ControlError::TrackChanged);
+                }
+                // Rounding up would skip the start of the line.
+                position_ms / 1_000
+            }
+        };
+        allowed(&self.can_set_position, "seeking")?;
+        let secs = match self.duration_secs.value {
+            0 => secs,
+            duration => secs.min(duration),
+        };
+        Ok(Command::SetPosition { secs })
     }
 
     /// Buffering is reported as stopped, which would reset the lyrics.
@@ -145,6 +223,10 @@ pub struct Hub {
     /// When the song that is waiting to settle was first seen.
     waiting: Option<(Key, String, Instant)>,
     previous: PollState,
+    connections: HashMap<u64, mpsc::Sender<String>>,
+    pending: HashMap<u64, Pending>,
+    last_event_id: u64,
+    sought: bool,
 }
 
 impl Hub {
@@ -161,9 +243,39 @@ impl Hub {
                 connection,
                 message,
             } => self.on_message(connection, message, now),
-            Input::Disconnected { connection } => {
-                self.players.retain(|key, _| key.connection != connection);
+            Input::Connected {
+                connection,
+                outgoing,
+            } => {
+                self.connections.insert(connection, outgoing);
             }
+            Input::Disconnected { connection } => {
+                self.connections.remove(&connection);
+                self.players.retain(|key, _| key.connection != connection);
+                // Dropping the reply tells the waiting key press.
+                self.pending
+                    .retain(|_, pending| pending.key.connection != connection);
+            }
+            Input::Command {
+                player,
+                command,
+                reply,
+            } => match self.send(&player, &command, now) {
+                Ok((key, command, event_id)) => {
+                    self.pending.retain(|_, pending| !pending.reply.is_closed());
+                    self.pending.insert(
+                        event_id,
+                        Pending {
+                            key,
+                            command,
+                            reply,
+                        },
+                    );
+                }
+                Err(error) => {
+                    let _ = reply.send(Err(error));
+                }
+            },
         }
     }
 
@@ -182,7 +294,64 @@ impl Hub {
             Message::Removed(player) => {
                 self.players.remove(&Key { connection, player });
             }
-            Message::CommandResult { .. } => {}
+            Message::CommandResult {
+                event_id,
+                succeeded,
+            } => {
+                let Some(pending) = self.pending.remove(&event_id) else {
+                    return;
+                };
+                let result = if succeeded {
+                    self.on_success(&pending, now);
+                    Ok(())
+                } else {
+                    let message = "the extension could not run the command";
+                    Err(ControlError::Failed(message.to_string()))
+                };
+                let _ = pending.reply.send(result);
+            }
+        }
+    }
+
+    fn send(
+        &mut self,
+        player: &PlayerSnapshot,
+        command: &PlayerCommand,
+        now: Instant,
+    ) -> Result<(Key, Command, u64), ControlError> {
+        let gone = || ControlError::Failed(format!("{} is no longer connected", player.id));
+        let key = self.followed.as_ref().ok_or_else(gone)?.key;
+        let current = self
+            .players
+            .get(&key)
+            .filter(|current| current.name.value == player.id)
+            .ok_or_else(gone)?;
+        let command = current.command(command, now)?;
+        self.last_event_id += 1;
+        self.connections
+            .get(&key.connection)
+            .ok_or_else(gone)?
+            .try_send(command.encode(key.player, self.last_event_id))
+            .map_err(|error| ControlError::Failed(error.to_string()))?;
+        Ok((key, command, self.last_event_id))
+    }
+
+    /// The next sample can take a second, and the next key press builds on the
+    /// result of this one.
+    fn on_success(&mut self, pending: &Pending, now: Instant) {
+        let Some(player) = self.players.get_mut(&pending.key) else {
+            return;
+        };
+        match pending.command {
+            Command::SetPlaying(playing) => {
+                player.playing.value = playing;
+                player.position.set_playing(playing, now);
+            }
+            Command::SetPosition { secs } => {
+                player.position.sought(secs * 1_000, now);
+                self.sought = true;
+            }
+            Command::Previous | Command::Next => {}
         }
     }
 
@@ -240,9 +409,15 @@ impl Hub {
             sampled_at: now,
         };
         let mut events = diff(&self.previous, &next);
+        // A short jump is below the threshold of `diff`.
+        let sought = std::mem::take(&mut self.sought);
         if events
             .iter()
             .any(|event| matches!(event, MediaEvent::TrackChanged(_)))
+            || (sought
+                && !events
+                    .iter()
+                    .any(|event| matches!(event, MediaEvent::Seeked { .. })))
         {
             events.push(MediaEvent::Seeked {
                 pos_ms: next.position_ms,
@@ -524,6 +699,157 @@ mod tests {
         browser.hub = Hub::new(Some("spotify".to_string()));
         browser.send(1, song(1, "Yellow", PlaybackStatus::Playing, 1));
         assert_eq!(browser.wait(2_000), []);
+    }
+
+    struct Remote {
+        browser: Browser,
+        outgoing: mpsc::Receiver<String>,
+    }
+
+    impl Remote {
+        fn new(update: Update) -> Self {
+            let mut browser = Browser::new();
+            let (tx, outgoing) = mpsc::channel(8);
+            browser.input(Input::Connected {
+                connection: 1,
+                outgoing: tx,
+            });
+            browser.send(1, update);
+            browser.wait(300);
+            Self { browser, outgoing }
+        }
+
+        fn press(&mut self, command: PlayerCommand) -> oneshot::Receiver<Result<(), ControlError>> {
+            let (reply, result) = oneshot::channel();
+            self.browser.input(Input::Command {
+                player: PlayerSnapshot {
+                    id: "YouTube Music".to_string(),
+                    kind: PlayerKind::Browser,
+                    backend: BackendKind::WebNowPlaying,
+                },
+                command,
+                reply,
+            });
+            result
+        }
+
+        fn answer(&mut self, event_id: u64, succeeded: bool) -> Vec<MediaEvent> {
+            self.browser.input(Input::Message {
+                connection: 1,
+                message: Message::CommandResult {
+                    event_id,
+                    succeeded,
+                },
+            })
+        }
+
+        fn sent(&mut self) -> Option<String> {
+            self.outgoing.try_recv().ok()
+        }
+    }
+
+    fn seek_to(title: &str, position_ms: u64) -> PlayerCommand {
+        let track = song(TAB, title, PlaybackStatus::Playing, 1);
+        let mut player = Player::new(Instant::now());
+        player.apply(track, Instant::now());
+        PlayerCommand::SeekTo {
+            position_ms,
+            track: Box::new(player.track()),
+        }
+    }
+
+    #[test]
+    fn two_quick_presses_of_space_pause_and_resume() {
+        let mut remote = Remote::new(song(TAB, "Yellow", PlaybackStatus::Playing, 1));
+        let mut result = remote.press(PlayerCommand::PlayPause);
+        assert_eq!(remote.sent().as_deref(), Some("7 1 0 1"));
+        assert_eq!(
+            remote.answer(1, true),
+            [MediaEvent::Status(PlaybackStatus::Paused)]
+        );
+        assert_eq!(result.try_recv(), Ok(Ok(())));
+
+        remote.press(PlayerCommand::PlayPause);
+        assert_eq!(remote.sent().as_deref(), Some("7 2 0 0"));
+    }
+
+    #[test]
+    fn quick_seeks_add_up() {
+        let mut remote = Remote::new(song(TAB, "Yellow", PlaybackStatus::Paused, 1));
+        for (event_id, secs) in [(1, 35), (2, 40)] {
+            remote.press(PlayerCommand::SeekBy { delta_ms: 5_000 });
+            assert_eq!(remote.sent(), Some(format!("7 {event_id} 3 {secs}")));
+            assert_eq!(
+                remote.answer(event_id, true),
+                [MediaEvent::Seeked {
+                    pos_ms: secs * 1_000
+                }]
+            );
+        }
+        for (delta_ms, secs) in [(-90_000, 0), (900_000, 200)] {
+            remote.press(PlayerCommand::SeekBy { delta_ms });
+            assert!(remote.sent().unwrap().ends_with(&format!(" 3 {secs}")));
+        }
+    }
+
+    #[test]
+    fn a_jump_lands_before_its_line_and_only_in_its_song() {
+        let mut remote = Remote::new(song(TAB, "Yellow", PlaybackStatus::Paused, 1));
+        remote.press(seek_to("Yellow", 30_900));
+        assert_eq!(remote.sent().as_deref(), Some("7 1 3 30"));
+        assert_eq!(
+            remote.answer(1, true),
+            [MediaEvent::Seeked { pos_ms: 30_000 }]
+        );
+
+        let mut result = remote.press(seek_to("Clocks", 30_900));
+        assert_eq!(result.try_recv(), Ok(Err(ControlError::TrackChanged)));
+        assert_eq!(remote.sent(), None);
+    }
+
+    #[test]
+    fn refuses_what_the_site_cannot_do() {
+        let mut remote = Remote::new(Update {
+            can_set_state: Some(false),
+            can_skip_previous: Some(false),
+            can_skip_next: Some(false),
+            can_set_position: Some(false),
+            ..song(TAB, "Yellow", PlaybackStatus::Playing, 1)
+        });
+        for (command, action) in [
+            (PlayerCommand::PlayPause, "remote control"),
+            (PlayerCommand::Previous, "skipping back"),
+            (PlayerCommand::Next, "skipping forward"),
+            (PlayerCommand::SeekBy { delta_ms: 5_000 }, "seeking"),
+            (seek_to("Yellow", 0), "seeking"),
+        ] {
+            let mut result = remote.press(command);
+            assert_eq!(result.try_recv(), Ok(Err(ControlError::NotAllowed(action))));
+            assert_eq!(remote.sent(), None);
+        }
+    }
+
+    #[test]
+    fn failures_and_closed_browsers_reach_the_key_press() {
+        let mut remote = Remote::new(song(TAB, "Yellow", PlaybackStatus::Playing, 1));
+        let mut result = remote.press(PlayerCommand::Next);
+        remote.answer(1, false);
+        assert!(matches!(
+            result.try_recv(),
+            Ok(Err(ControlError::Failed(_)))
+        ));
+
+        let mut result = remote.press(PlayerCommand::Previous);
+        assert_eq!(remote.sent().as_deref(), Some("7 1 2"));
+        assert_eq!(remote.sent().as_deref(), Some("7 2 1"));
+        remote.browser.input(Input::Disconnected { connection: 1 });
+        assert_eq!(result.try_recv(), Err(oneshot::error::TryRecvError::Closed));
+
+        let mut result = remote.press(PlayerCommand::Next);
+        assert!(matches!(
+            result.try_recv(),
+            Ok(Err(ControlError::Failed(_)))
+        ));
     }
 
     #[test]

@@ -4,7 +4,7 @@
 //! changes, so a value one higher than the last means the song passed the half
 //! second since the previous sample.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const HALF_SECOND_MS: f64 = 500.0;
 /// One sample interval plus delivery time.
@@ -12,6 +12,9 @@ const SAMPLE_MS: f64 = 300.0;
 /// A single late message must not pull the estimate back.
 const LATE_LIMIT_MS: f64 = 500.0;
 const LATE_IN_A_ROW: u8 = 3;
+/// Samples taken before a seek can still arrive shortly after it.
+const SEEK_GUARD: Duration = Duration::from_secs(1);
+const SEEK_GUARD_MS: f64 = 1_500.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Position {
@@ -22,6 +25,7 @@ pub struct Position {
     last_secs: Option<u64>,
     late: u8,
     known: bool,
+    sought_at: Option<Instant>,
 }
 
 impl Position {
@@ -34,6 +38,7 @@ impl Position {
             last_secs: None,
             late: 0,
             known: false,
+            sought_at: None,
         }
     }
 
@@ -45,6 +50,13 @@ impl Position {
     pub fn observe(&mut self, secs: u64, now: Instant) {
         self.move_to(now);
         let reported_ms = secs as f64 * 1_000.0;
+        let guarded = self
+            .sought_at
+            .is_some_and(|at| now.saturating_duration_since(at) < SEEK_GUARD);
+        if guarded && (reported_ms - self.low_ms).abs() > SEEK_GUARD_MS {
+            return;
+        }
+
         let passed_half = self.playing && self.last_secs.is_some_and(|last| last + 1 == secs);
         self.last_secs = Some(secs);
         let low_ms = (reported_ms - HALF_SECOND_MS).max(0.0);
@@ -70,6 +82,17 @@ impl Position {
         self.high_ms = high_ms;
         self.late = 0;
         self.known = true;
+    }
+
+    /// The player confirmed a seek to `target_ms`.
+    pub fn sought(&mut self, target_ms: u64, now: Instant) {
+        self.low_ms = target_ms as f64;
+        self.high_ms = self.low_ms;
+        self.at = now;
+        self.last_secs = None;
+        self.late = 0;
+        self.known = true;
+        self.sought_at = Some(now);
     }
 
     pub fn set_playing(&mut self, playing: bool, now: Instant) {
@@ -102,8 +125,6 @@ impl Position {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
-
     use super::*;
 
     /// Plays like the extension: a sample every 250 ms, sent when it changed.
@@ -183,6 +204,28 @@ mod tests {
             player.play(2_000);
             assert!(player.error_ms() <= 150, "{target_ms}");
         }
+    }
+
+    #[test]
+    fn a_sample_from_before_a_seek_is_ignored() {
+        let mut player = Player::new(30_000);
+        player.play(3_000);
+        player.position.sought(61_000, player.now());
+        player.position.observe(34, player.now());
+        assert_eq!(player.position.at(player.now()), 61_000);
+
+        player.song_ms = 61_000;
+        player.play(3_000);
+        assert!(player.error_ms() <= 150);
+    }
+
+    #[test]
+    fn a_seek_the_site_undoes_is_followed_again() {
+        let mut player = Player::new(30_000);
+        player.play(3_000);
+        player.position.sought(61_000, player.now());
+        player.play(4_000);
+        assert!(player.error_ms() <= 150);
     }
 
     #[test]

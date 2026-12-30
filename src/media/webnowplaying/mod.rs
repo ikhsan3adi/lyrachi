@@ -6,11 +6,12 @@ mod protocol;
 
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 use tokio_tungstenite::accept_hdr_async_with_config;
 use tokio_tungstenite::tungstenite::Message;
@@ -26,7 +27,10 @@ use self::hub::{Hub, Input};
 use super::backend::{BoxFuture, MediaBackend};
 use super::composite::{ExponentialBackoff, jitter_seed};
 use super::config::{STORE_ORIGIN, is_valid_extension_origin};
-use super::{BackendKind, MediaError, MediaEvent, MediaSnapshot, WebNowPlayingConfig};
+use super::{
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand,
+    PlayerSnapshot, WebNowPlayingConfig,
+};
 
 const MAX_TEXT_BYTES: usize = 64 * 1024;
 
@@ -35,16 +39,28 @@ const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_COVER_BYTES: usize = 64 * 1024 * 1024;
 
 const INPUT_CAPACITY: usize = 64;
+const OUTGOING_CAPACITY: usize = 8;
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_LOGGED_REJECTIONS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct WebNowPlayingBackend {
     config: WebNowPlayingConfig,
+    hub: Arc<Mutex<Option<mpsc::Sender<Input>>>>,
 }
 
 impl WebNowPlayingBackend {
     pub fn new(config: WebNowPlayingConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            hub: Arc::default(),
+        }
+    }
+
+    fn hub(&self) -> MutexGuard<'_, Option<mpsc::Sender<Input>>> {
+        self.hub
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -74,12 +90,38 @@ impl MediaBackend for WebNowPlayingBackend {
         let config = self.config.clone();
         Box::pin(async move {
             let (inputs, hub_rx) = mpsc::channel(INPUT_CAPACITY);
+            *self.hub() = Some(inputs.clone());
             Ok(tokio::spawn(async move {
                 tokio::join!(
                     hub::run(Hub::new(player_filter), hub_rx, tx, cancel.clone()),
                     run_server_loop(config, inputs, cancel),
                 );
             }))
+        })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        let hub = self.hub().clone();
+        Box::pin(async move {
+            let failed = |reason: &str| ControlError::Failed(reason.to_string());
+            let (reply, result) = oneshot::channel();
+            let input = Input::Command {
+                player: player.clone(),
+                command: command.clone(),
+                reply,
+            };
+            hub.ok_or_else(|| failed("webnowplaying is not running"))?
+                .send(input)
+                .await
+                .map_err(|_| failed("webnowplaying stopped"))?;
+            tokio::time::timeout(COMMAND_TIMEOUT, result)
+                .await
+                .map_err(|_| failed("the extension did not answer"))?
+                .map_err(|_| failed("the browser disconnected"))?
         })
     }
 }
@@ -168,9 +210,24 @@ async fn handle_connection(
 
     static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(0);
     let connection = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
+    let (outgoing, mut commands) = mpsc::channel(OUTGOING_CAPACITY);
+    let connected = Input::Connected {
+        connection,
+        outgoing,
+    };
+    if inputs.send(connected).await.is_err() {
+        return;
+    }
     loop {
         let message = tokio::select! {
             _ = cancel.cancelled() => break,
+            Some(command) = commands.recv() => {
+                if let Err(error) = socket.send(Message::text(command)).await {
+                    debug!(%error, "webnowplaying command failed");
+                    break;
+                }
+                continue;
+            }
             message = socket.next() => message,
         };
         let text = match message {
@@ -282,13 +339,13 @@ pub fn origin_allowed(origin: &str, allowed: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use std::net::{IpAddr, Ipv4Addr};
-    use std::time::Duration;
 
     use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     use tokio_tungstenite::tungstenite::http::HeaderValue;
     use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async};
 
     use super::*;
+    use crate::media::PlayerKind;
 
     fn config(port: u16) -> WebNowPlayingConfig {
         WebNowPlayingConfig {
@@ -394,6 +451,24 @@ mod tests {
         assert!(matches!(
             next_event(&mut rx).await,
             MediaEvent::TrackChanged(track) if track.title == "Yellow"
+        ));
+
+        let player = PlayerSnapshot {
+            id: "YouTube Music".to_string(),
+            kind: PlayerKind::Browser,
+            backend: BackendKind::WebNowPlaying,
+        };
+        let press = backend.control(&player, &PlayerCommand::Next);
+        let answer = async {
+            let command = socket.next().await.unwrap().unwrap();
+            assert_eq!(command, Message::text("12 1 2"));
+            socket.send(Message::text("3 1 1")).await.unwrap();
+        };
+        let (pressed, ()) = tokio::join!(press, answer);
+        assert_eq!(pressed, Ok(()));
+        assert!(matches!(
+            backend.control(&player, &PlayerCommand::Next).await,
+            Err(ControlError::Failed(_))
         ));
 
         socket.close(None).await.unwrap();
