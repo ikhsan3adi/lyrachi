@@ -10,7 +10,7 @@ use tracing::warn;
 
 use super::backend::{BoxFuture, MediaBackend};
 use super::{
-    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand,
+    BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand, PlayerKind,
     PlayerSnapshot, TrackMeta, player_short_name,
 };
 use crate::core::clock::PlaybackStatus;
@@ -404,18 +404,36 @@ async fn run_composite_arbiter(
     }
 }
 
-/// AppleScript polls lag behind MediaRemote events, so a pause would briefly
-/// hand the same player over to AppleScript.
+/// Whether another backend reports the same player better.
 fn is_shadowed(states: &[BackendPlayerState], state: &BackendPlayerState) -> bool {
     let Some(player) = &state.player else {
         return false;
     };
-    state.backend == BackendKind::AppleScript
-        && states
+    let others = |backend| {
+        states
             .iter()
-            .filter(|other| other.backend == BackendKind::MediaRemote)
+            .filter(move |other| other.backend == backend && other.player.is_some())
+    };
+    match state.backend {
+        // Its polls lag behind MediaRemote events, so a pause would briefly
+        // hand the same player over.
+        BackendKind::AppleScript => others(BackendKind::MediaRemote)
             .filter_map(|other| other.player.as_ref())
-            .any(|other| other.id == player.id)
+            .any(|other| other.id == player.id),
+        // Browsers often give SMTC a position that never moves. Firefox has a
+        // hash for an id there, so only its title tells that it is the same.
+        BackendKind::Smtc if player.kind != PlayerKind::Native => {
+            others(BackendKind::WebNowPlaying).any(|other| {
+                let same_title = match (&other.track, &state.track) {
+                    (Some(other), Some(track)) => other.title == track.title,
+                    _ => false,
+                };
+                let playing = other.playback == PlaybackStatus::Playing;
+                same_title || (playing && player.kind == PlayerKind::Browser)
+            })
+        }
+        _ => false,
+    }
 }
 
 fn select_winner(states: &[BackendPlayerState], current: Option<usize>) -> Option<usize> {
@@ -495,7 +513,6 @@ fn matches_filter(player_id: &str, filter: Option<&str>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::media::PlayerKind;
     use crate::media::fake::FakeBackend;
 
     fn sample_track(title: &str) -> TrackMeta {
@@ -534,6 +551,77 @@ mod tests {
 
         states[0].playback = PlaybackStatus::Paused;
         states[1].player = None;
+        assert_eq!(select_winner(&states, Some(1)), Some(0));
+    }
+
+    #[test]
+    fn webnowplaying_replaces_smtc_for_browsers_only() {
+        let now = Instant::now();
+        let state = |backend, kind, title: &str, playback| BackendPlayerState {
+            player: Some(PlayerSnapshot {
+                id: "player".to_string(),
+                kind,
+                backend,
+            }),
+            track: Some(sample_track(title)),
+            playback,
+            ..BackendPlayerState::new(backend, now)
+        };
+        let smtc = |kind, title, playback| state(BackendKind::Smtc, kind, title, playback);
+        let extension = |title, playback| {
+            state(
+                BackendKind::WebNowPlaying,
+                PlayerKind::Browser,
+                title,
+                playback,
+            )
+        };
+        use PlaybackStatus::{Paused, Playing};
+        use PlayerKind::{Browser, Native, Unknown};
+
+        for (smtc, extension, winner) in [
+            (
+                smtc(Browser, "Yellow", Playing),
+                extension("Yellow", Playing),
+                1,
+            ),
+            (
+                smtc(Browser, "Yellow", Playing),
+                extension("Yellow", Paused),
+                1,
+            ),
+            (
+                smtc(Browser, "Old title", Playing),
+                extension("Yellow", Playing),
+                1,
+            ),
+            (
+                smtc(Browser, "Other tab", Playing),
+                extension("Yellow", Paused),
+                0,
+            ),
+            (
+                smtc(Unknown, "Yellow", Playing),
+                extension("Yellow", Playing),
+                1,
+            ),
+            (
+                smtc(Unknown, "Radio", Playing),
+                extension("Yellow", Playing),
+                0,
+            ),
+            (
+                smtc(Native, "Yellow", Playing),
+                extension("Yellow", Playing),
+                0,
+            ),
+        ] {
+            assert_eq!(select_winner(&[smtc, extension], None), Some(winner));
+        }
+
+        let mut gone = extension("Yellow", Playing);
+        gone.player = None;
+        let states = [smtc(Browser, "Yellow", Playing), gone];
         assert_eq!(select_winner(&states, Some(1)), Some(0));
     }
 
