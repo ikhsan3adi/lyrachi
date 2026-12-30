@@ -126,8 +126,13 @@ enabled = true
   the log (`lyrachi paths` shows where it is) for "rejected an unknown extension".
   It contains the `allowed_origins` line to add.
 
-The extension can take a while to reconnect after Lyrachi starts, because
-browsers slow down repeated attempts.
+Reload tabs that were already open when you installed the extension. The
+extension can take a while to reconnect after Lyrachi starts, because browsers
+slow down repeated attempts.
+
+YouTube Music does not work with extension 3.1.0, which can no longer read that
+site ([pending fix](https://github.com/keifufu/WebNowPlaying/pull/62)). Lyrachi
+falls back to the native backend there, unless `media.backends` leaves it out.
 
 On Windows, WebNowPlaying replaces the browser's own SMTC entry while it is
 connected. On Linux and macOS the native backend is preferred when both report
