@@ -57,7 +57,7 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals.
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
-- Playback keys on Linux, Windows, macOS, and MPD: play, pause, skip, and seek without leaving the lyrics.
+- Playback keys on Linux, Windows, macOS, MPD, and in the browser through WebNowPlaying: play, pause, skip, and seek without leaving the lyrics.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
 - Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
 - Translation and romanization rows you can cycle at runtime with `a`.
@@ -72,7 +72,7 @@ Playback comes from the player, not from Lyrachi. Supported today:
 - **MediaRemote** on macOS: whatever macOS reports as Now Playing (Music.app, Spotify desktop, browsers, native players) through the optional [`media-control`](https://formulae.brew.sh/formula/media-control) CLI. Install it with `brew install media-control`; updates arrive as an event stream and the adapter supplies its own sample timestamps. Run `lyrachi debug mediaremote` to dump the payload and raw frames. Tested with a stand-in player, not with real ones yet.
 - **AppleScript** on macOS, used when MediaRemote is unavailable: Music.app and Spotify desktop through one-shot `osascript` polls. The first call may raise the macOS Automation consent dialog, and the permission is attributed to the terminal app you run Lyrachi from, not to Lyrachi itself. Run `lyrachi debug applescript` to dump what Lyrachi sees. Not tried with real players yet.
 - **MPD** over TCP, disabled by default and enabled under `[media.mpd]`.
-- **WebNowPlaying**: a local WebSocket bridge for the browser extension, enabled under `[media.webnowplaying]`.
+- **WebNowPlaying**: a local WebSocket bridge for the [browser extension](https://wnp.keifufu.dev), which reports each supported site and accepts the playback keys. See [the setup steps](docs/config.md#mediawebnowplaying).
 
 ## Lyrics sources
 
@@ -206,7 +206,8 @@ Eight builtin presets ship: `builtin:default`, `builtin:dark`, `builtin:aurora`,
 - Selecting `media.backends = ["applescript"]` on a non-macOS platform warns and drops the entry, which leaves the backend allowlist empty (every supported backend enabled).
 - Big-text glyphs cover Latin, Greek, Japanese, Korean, and Chinese. Thai, Arabic, Cyrillic, and emoji have no big-text glyphs. In block and kinetic, text made mostly of them is shown in the normal terminal font, and a few of them among supported characters show as `?`. Cylinder and canvas3d always show them as `?`.
 - On Windows, Lyrachi follows whole SMTC sessions: it cannot tell two browser tabs apart, and players that never refresh their timeline report a stale sample age.
-- On Windows, browsers only carry a playback position when the website pushes one (`mediaSession.setPositionState`). Sites that set it once at play start leave the position frozen, and sites that never set it report zero, so Lyrachi starts from that stale value instead of the real one. Seek or pause-resume once to re-anchor, or use the WebNowPlaying extension, which reports the position live.
+- On Windows, browsers only carry a playback position when the website pushes one (`mediaSession.setPositionState`). Sites that set it once at play start leave the position frozen, and sites that never set it report zero, so Lyrachi starts from that stale value instead of the real one. Seek or pause-resume once to re-anchor, or use the WebNowPlaying extension, which reports the position live and replaces the browser's own entry while it is connected.
+- WebNowPlaying reports and accepts whole seconds only. Lyrachi works out the position in between, usually to within 0.2 seconds, and `g` can land up to a second before the line.
 - Online providers need network access. `--offline` or `[providers] network = false` restricts Lyrachi to local files.
 - Input is bounded rather than truncated: lyric files up to 256 KiB, HTTP bodies up to 512 KiB, 2,000 lines, and 16,000 word tokens per track.
 - The per-track and global offsets are clamped to ±30 seconds.

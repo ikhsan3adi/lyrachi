@@ -111,15 +111,41 @@ Talks to a Music Player Daemon over TCP. Disabled by default.
 ### `[media.webnowplaying]`
 
 Runs a local WebSocket server that the WebNowPlaying browser extension
-connects to. Disabled by default.
+connects to. Disabled by default. It needs an extension version that speaks
+communication revision 3, such as 3.1.0.
+
+```toml
+[media.webnowplaying]
+enabled = true
+```
+
+- **Chrome, Edge, Brave, Opera** with the extension from the Chrome Web Store:
+  nothing else to set up.
+- **Firefox, Zen** and other Firefox-based browsers give the extension a
+  different id on every install. Start Lyrachi and the browser once, then look in
+  the log (`lyrachi paths` shows where it is) for "rejected an unknown extension".
+  It contains the `allowed_origins` line to add.
+
+The extension can take a while to reconnect after Lyrachi starts, because
+browsers slow down repeated attempts.
+
+On Windows, WebNowPlaying replaces the browser's own SMTC entry while it is
+connected. On Linux and macOS the native backend is preferred when both report
+the same state; set `media.backends = ["webnowplaying"]` to use only the
+extension.
+
+Port 8974 is the extension's built-in "Rainmeter" entry, which is on by default.
+The extension therefore compares Lyrachi's version with Rainmeter's and shows an
+"outdated" badge. To avoid the badge, or if you also use Rainmeter, choose
+another `port` here and add it as a custom adapter in the extension's settings.
 
 | Key               | Type             | Default       | Range     | Description                                                                                                                                                                                                      |
 | ----------------- | ---------------- | ------------- | --------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `enabled`         | boolean          | `false`       |           | Enables the WebSocket bridge.                                                                                                                                                                                    |
 | `bind_address`    | string           | `"127.0.0.1"` |           | Bind address. Must parse as an IP address and must be loopback; anything else warns and keeps the default.                                                                                                       |
 | `port`            | integer          | `8974`        | 1..=65535 | Listen port.                                                                                                                                                                                                     |
-| `allowed_origins` | array of strings | `[]`          |           | Exact extension origins allowed to connect, each starting with `chrome-extension://` or `moz-extension://` followed by the extension ID. Wildcards, slashes, spaces, and http(s) origins are rejected per entry. |
-| `token`           | string           | unset         |           | Optional shared secret the extension must present. Whitespace-only values count as unset.                                                                                                                        |
+| `allowed_origins` | array of strings | `[]`          |           | More extension origins allowed to connect; the Chrome Web Store extension always is. Each starts with `chrome-extension://` or `moz-extension://` followed by the extension ID. Wildcards, slashes, spaces, and http(s) origins are rejected per entry. |
+| `token`           | string           | unset         |           | Shared secret a client must present. WebNowPlaying cannot send one, so setting it blocks the extension and logs a warning. Whitespace-only values count as unset. |
 
 ## `[cache]`
 
