@@ -114,7 +114,7 @@ pub fn script_for(players: &[PlayerId]) -> String {
         .join(&format!(" & \"{}\" & ", ROW_SEP));
     script.push_str("set out to ");
     script.push_str(&joined);
-    script.push_str("\nreturn out\n");
+    script.push_str("\nreturn out\nend timeout\n");
     let field_sep = FIELD_SEP.to_string();
     let row_sep = ROW_SEP.to_string();
     script.replace("@FS@", &field_sep).replace("@RS@", &row_sep)
@@ -170,6 +170,35 @@ mod tests {
 
         let jump = seek_script(PlayerId::Music, 61_400, false);
         assert!(jump.contains("set newPosition to (61400 / 1000)"));
+    }
+
+    #[test]
+    fn every_script_closes_its_blocks() {
+        let both = [PlayerId::Music, PlayerId::Spotify];
+        for script in [
+            script_for(&both),
+            command_script(PlayerId::Music, "playpause"),
+            seek_script(PlayerId::Spotify, 5_000, true),
+            position_script(PlayerId::Music),
+        ] {
+            let count = |prefix: &str| {
+                script
+                    .lines()
+                    .filter(|line| line.trim().starts_with(prefix))
+                    .count()
+            };
+            let one_line_tells = script
+                .lines()
+                .filter(|line| line.contains("tell application") && !line.ends_with('"'))
+                .count();
+            assert_eq!(count("with timeout"), count("end timeout"), "{script}");
+            assert_eq!(count("try"), count("end try"), "{script}");
+            assert_eq!(
+                count("tell ") - one_line_tells,
+                count("end tell"),
+                "{script}"
+            );
+        }
     }
 
     #[test]
