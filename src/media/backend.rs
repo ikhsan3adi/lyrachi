@@ -164,7 +164,7 @@ pub fn default_backend(media: &MediaConfig) -> Arc<dyn MediaBackend> {
 
     #[cfg(target_os = "macos")]
     if selected(BackendKind::MediaRemote) {
-        backends.push(Arc::new(MediaRemoteBackend));
+        backends.push(Arc::new(MediaRemoteBackend::default()));
     }
 
     #[cfg(target_os = "macos")]

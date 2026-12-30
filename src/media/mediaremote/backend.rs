@@ -16,12 +16,16 @@ use tokio_util::sync::CancellationToken;
 use crate::core::clock::PlaybackStatus;
 use crate::media::composite::{ExponentialBackoff, jitter_seed, player_matches};
 use crate::media::diff::{PollState, diff};
+use crate::media::mediaremote::control::{self, SeekMemory};
 use crate::media::mediaremote::parse::{self, Outcome, Poll};
 use crate::media::mediaremote::stream::{
     GET_ARGS, NextLine, ProcessFactory, StreamFactory, StreamSource, capture_frames, find_binary,
     run_once,
 };
-use crate::media::{BackendKind, BoxFuture, MediaBackend, MediaError, MediaEvent, MediaSnapshot};
+use crate::media::{
+    BackendKind, BoxFuture, ControlError, MediaBackend, MediaError, MediaEvent, MediaSnapshot,
+    PlayerCommand, PlayerSnapshot,
+};
 
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(3);
 const RECV_SLICE: Duration = Duration::from_millis(200);
@@ -29,7 +33,10 @@ const BACKOFF_INITIAL: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_secs(30);
 const DEBUG_FRAMES: usize = 5;
 
-pub struct MediaRemoteBackend;
+#[derive(Default)]
+pub struct MediaRemoteBackend {
+    seeks: SeekMemory,
+}
 
 impl MediaBackend for MediaRemoteBackend {
     fn kind(&self) -> BackendKind {
@@ -84,6 +91,21 @@ impl MediaBackend for MediaRemoteBackend {
                 }
             }))
         })
+    }
+
+    fn control<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+        command: &'a PlayerCommand,
+    ) -> BoxFuture<'a, Result<(), ControlError>> {
+        Box::pin(control::control(player, command, self.seeks.clone()))
+    }
+
+    fn position_after_seek<'a>(
+        &'a self,
+        player: &'a PlayerSnapshot,
+    ) -> BoxFuture<'a, Result<Option<u64>, ControlError>> {
+        Box::pin(control::position_after_seek(player, self.seeks.clone()))
     }
 }
 
