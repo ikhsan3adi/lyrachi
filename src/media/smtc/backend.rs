@@ -25,7 +25,7 @@ use crate::media::backend::{BoxFuture, MediaBackend};
 use crate::media::diff::{PollState, diff};
 use crate::media::{
     BackendKind, ControlError, MediaError, MediaEvent, MediaSnapshot, PlayerCommand, PlayerKind,
-    PlayerSnapshot, TrackMeta,
+    PlayerSnapshot, TrackMeta, seek,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(2);
@@ -362,7 +362,7 @@ pub(super) fn read_playback(session: &SmtcSession) -> (RawPlaybackStatus, f64) {
                 .PlaybackRate()
                 .ok()
                 .and_then(|reference| reference.Value().ok())
-                .map(util::safe_rate)
+                .map(seek::safe_rate)
                 .unwrap_or(1.0);
             (status, rate)
         })
