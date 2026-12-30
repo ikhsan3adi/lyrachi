@@ -163,13 +163,18 @@ pub fn default_backend(media: &MediaConfig) -> Arc<dyn MediaBackend> {
     }
 
     #[cfg(target_os = "macos")]
+    let mediaremote_live = Arc::default();
+
+    #[cfg(target_os = "macos")]
     if selected(BackendKind::MediaRemote) {
-        backends.push(Arc::new(MediaRemoteBackend::default()));
+        backends.push(Arc::new(MediaRemoteBackend::new(Arc::clone(
+            &mediaremote_live,
+        ))));
     }
 
     #[cfg(target_os = "macos")]
     if selected(BackendKind::AppleScript) {
-        backends.push(Arc::new(MacosBackend::default()));
+        backends.push(Arc::new(MacosBackend::new(mediaremote_live)));
     }
 
     #[cfg(target_os = "windows")]

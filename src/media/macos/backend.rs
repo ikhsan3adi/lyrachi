@@ -9,6 +9,7 @@
 use std::io::Read;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -557,12 +558,20 @@ fn monitor_loop(
     cancel: CancellationToken,
     runner: &dyn ProcessRunner,
     commands: &CommandClock,
+    standby: &AtomicBool,
 ) {
     let mut state = LoopState::default();
     let mut sink = ChannelSink(&tx);
     loop {
         if cancel.is_cancelled() {
             break;
+        }
+        if standby.load(Ordering::Relaxed) {
+            let Some(wait) = finish_without_player(&[], &mut state, &mut sink) else {
+                break;
+            };
+            sleep_slices(wait, &cancel, commands);
+            continue;
         }
         let Some(wait) = tick(
             filter.as_deref(),
@@ -723,9 +732,19 @@ pub fn debug_dump() -> DebugDump {
     }
 }
 
-#[derive(Default)]
 pub struct MacosBackend {
     commands: Arc<CommandClock>,
+    mediaremote_live: Arc<AtomicBool>,
+}
+
+impl MacosBackend {
+    /// Stays idle while `mediaremote_live` is set.
+    pub fn new(mediaremote_live: Arc<AtomicBool>) -> Self {
+        Self {
+            commands: Arc::default(),
+            mediaremote_live,
+        }
+    }
 }
 
 impl MediaBackend for MacosBackend {
@@ -757,10 +776,18 @@ impl MediaBackend for MacosBackend {
         cancel: CancellationToken,
     ) -> BoxFuture<'a, Result<JoinHandle<()>, MediaError>> {
         let commands = Arc::clone(&self.commands);
+        let standby = Arc::clone(&self.mediaremote_live);
         Box::pin(async move {
             Ok(tokio::spawn(async move {
                 let result = tokio::task::spawn_blocking(move || {
-                    monitor_loop(player_filter, tx, cancel, &OsascriptRunner, &commands)
+                    monitor_loop(
+                        player_filter,
+                        tx,
+                        cancel,
+                        &OsascriptRunner,
+                        &commands,
+                        &standby,
+                    )
                 })
                 .await;
                 if let Err(error) = result {
@@ -1135,6 +1162,28 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn no_process_is_started_while_mediaremote_works() {
+        let runner = FixtureRunner::new(vec![]);
+        let (tx, mut rx) = mpsc::channel(8);
+        let cancel = CancellationToken::new();
+        let stopper = cancel.clone();
+        thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            stopper.cancel();
+        });
+        monitor_loop(
+            None,
+            tx,
+            cancel,
+            &runner,
+            &CommandClock::default(),
+            &AtomicBool::new(true),
+        );
+        assert!(runner.calls().is_empty());
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
     fn a_poll_overtaken_by_a_command_is_dropped() {
         let runner = FixtureRunner::new(vec![
             pgrep(true),
@@ -1181,7 +1230,14 @@ pub(super) mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         let start = Instant::now();
-        monitor_loop(None, tx, cancel, &runner, &CommandClock::default());
+        monitor_loop(
+            None,
+            tx,
+            cancel,
+            &runner,
+            &CommandClock::default(),
+            &AtomicBool::new(false),
+        );
         assert!(start.elapsed() < Duration::from_secs(1));
     }
 
