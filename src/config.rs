@@ -419,6 +419,11 @@ fn apply_media(config: &mut MediaConfig, section: MediaSection, warnings: &mut V
     }
     if let Some(token) = section.webnowplaying.token {
         config.webnowplaying.token = non_empty(token);
+        if config.webnowplaying.token.is_some() {
+            warnings.push(
+                "config: media.webnowplaying.token blocks the WebNowPlaying extension, which cannot send one".to_string(),
+            );
+        }
     }
 
     if !config.backends.is_empty() {
@@ -735,9 +740,9 @@ timeout_ms = 2000
 enabled = false
 bind_address = "127.0.0.1"
 port = 8974
-# Exact extension origins. Wildcards and http(s) origins are rejected.
+# The Chrome Web Store extension is always allowed. Firefox gives each install
+# its own id: the log shows the line to put here when it is rejected.
 allowed_origins = []
-# token = ""
 
 [providers]
 # Provider resolution order
@@ -1013,7 +1018,8 @@ token = "secret"
         );
         let outcome = RuntimeConfig::resolve(&path, Vec::new(), &args(&[]));
 
-        assert!(outcome.warnings.is_empty(), "{:?}", outcome.warnings);
+        assert_eq!(outcome.warnings.len(), 1, "{:?}", outcome.warnings);
+        assert!(outcome.warnings[0].contains("webnowplaying.token"));
         assert_eq!(
             outcome.config.media.backends,
             vec![BackendKind::Mpd, BackendKind::WebNowPlaying]

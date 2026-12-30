@@ -51,6 +51,9 @@ impl Default for WebNowPlayingConfig {
     }
 }
 
+/// The Chrome Web Store build, which Chrome, Edge, Brave and Opera share.
+pub const STORE_ORIGIN: &str = "chrome-extension://jfakgfcdgpghbbefmdfjkbdlibjgnbli";
+
 pub fn is_valid_extension_origin(origin: &str) -> bool {
     let Some(rest) = origin
         .strip_prefix("chrome-extension://")

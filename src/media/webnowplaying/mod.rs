@@ -4,7 +4,9 @@ mod hub;
 mod position;
 mod protocol;
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -23,7 +25,7 @@ use tracing::{debug, warn};
 use self::hub::{Hub, Input};
 use super::backend::{BoxFuture, MediaBackend};
 use super::composite::{ExponentialBackoff, jitter_seed};
-use super::config::is_valid_extension_origin;
+use super::config::{STORE_ORIGIN, is_valid_extension_origin};
 use super::{BackendKind, MediaError, MediaEvent, MediaSnapshot, WebNowPlayingConfig};
 
 const MAX_TEXT_BYTES: usize = 64 * 1024;
@@ -33,6 +35,7 @@ const MAX_TEXT_BYTES: usize = 64 * 1024;
 const MAX_COVER_BYTES: usize = 64 * 1024 * 1024;
 
 const INPUT_CAPACITY: usize = 64;
+const MAX_LOGGED_REJECTIONS: usize = 8;
 
 #[derive(Debug, Clone)]
 pub struct WebNowPlayingBackend {
@@ -119,16 +122,18 @@ async fn serve_listener(
     inputs: mpsc::Sender<Input>,
     cancel: CancellationToken,
 ) -> Result<(), std::io::Error> {
+    let rejections = Rejections::default();
     loop {
         let (stream, _) = tokio::select! {
             _ = cancel.cancelled() => return Ok(()),
             result = listener.accept() => result?,
         };
         let config = config.clone();
+        let rejections = rejections.clone();
         let inputs = inputs.clone();
         let cancel = cancel.clone();
         tokio::spawn(async move {
-            handle_connection(stream, config, inputs, cancel).await;
+            handle_connection(stream, config, rejections, inputs, cancel).await;
         });
     }
 }
@@ -136,12 +141,14 @@ async fn serve_listener(
 async fn handle_connection(
     stream: TcpStream,
     config: WebNowPlayingConfig,
+    rejections: Rejections,
     inputs: mpsc::Sender<Input>,
     cancel: CancellationToken,
 ) {
     let auth = HandshakeAuth {
         allowed_origins: config.allowed_origins.clone(),
         token: config.token.clone(),
+        rejections,
     };
 
     let limits = WebSocketConfig::default()
@@ -195,6 +202,30 @@ async fn handle_connection(
 struct HandshakeAuth {
     allowed_origins: Vec<String>,
     token: Option<String>,
+    rejections: Rejections,
+}
+
+/// Rejected extensions keep retrying, so each one is logged only once.
+#[derive(Debug, Clone, Default)]
+struct Rejections(Arc<Mutex<HashSet<String>>>);
+
+impl Rejections {
+    fn report(&self, origin: &str) -> bool {
+        if !is_valid_extension_origin(origin) {
+            return false;
+        }
+        let mut seen = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if seen.len() >= MAX_LOGGED_REJECTIONS || !seen.insert(origin.to_string()) {
+            return false;
+        }
+        warn!(
+            "webnowplaying: rejected an unknown extension. If it is WebNowPlaying, add this under [media.webnowplaying]: allowed_origins = [\"{origin}\"]"
+        );
+        true
+    }
 }
 
 impl Callback for HandshakeAuth {
@@ -206,6 +237,7 @@ impl Callback for HandshakeAuth {
             .and_then(|value| value.to_str().ok())
             .unwrap_or_default();
         if !origin_allowed(origin, &self.allowed_origins) {
+            self.rejections.report(origin);
             return Err(reject(StatusCode::FORBIDDEN));
         }
         if !token_allowed(request, self.token.as_deref()) {
@@ -242,7 +274,9 @@ fn token_allowed(request: &Request, token: Option<&str>) -> bool {
 }
 
 pub fn origin_allowed(origin: &str, allowed: &[String]) -> bool {
-    is_valid_extension_origin(origin) && allowed.iter().any(|candidate| candidate == origin)
+    origin == STORE_ORIGIN
+        || (is_valid_extension_origin(origin)
+            && allowed.iter().any(|candidate| candidate == origin))
 }
 
 #[cfg(test)]
@@ -305,6 +339,8 @@ mod tests {
             "chrome-extension://*",
             &["chrome-extension://*".to_string()]
         ));
+        assert!(origin_allowed(STORE_ORIGIN, &[]));
+        assert!(!origin_allowed("moz-extension://1234-abcd", &[]));
         assert!(!origin_allowed("http://localhost", &allowed));
         assert!(!origin_allowed("https://example.com", &allowed));
     }
@@ -316,6 +352,14 @@ mod tests {
             .await
             .expect("event in time")
             .expect("open channel")
+    }
+
+    #[test]
+    fn a_rejected_extension_is_logged_once() {
+        let rejections = Rejections::default();
+        assert!(rejections.report("moz-extension://1234-abcd"));
+        assert!(!rejections.report("moz-extension://1234-abcd"));
+        assert!(!rejections.report("https://example.com"));
     }
 
     #[tokio::test]
