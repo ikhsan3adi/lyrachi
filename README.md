@@ -57,7 +57,7 @@ The clips are scripted with [vhs](https://github.com/charmbracelet/vhs);
 - Annotations rendered alongside the lyrics: translations, romanization, secondary lines, and background vocals.
 - Duet detection: second-singer lines are styled distinctly, whether the source marks them (TTML agents, LyricsPlus singers) or spells them out (QRC singer prefixes).
 - Long instrumental gaps get an instrumental marker instead of dead space.
-- Playback keys for MPRIS players and MPD: play, pause, skip, and seek without leaving the lyrics.
+- Playback keys for MPRIS players, Windows SMTC players, and MPD: play, pause, skip, and seek without leaving the lyrics.
 - Per-track offset memory, a global offset, and a lookahead so transitions land on the beat.
 - Tap-to-sync: press `o`, pick the line being sung, press `Enter` on the beat.
 - Translation and romanization rows you can cycle at runtime with `a`.
@@ -132,7 +132,7 @@ The essentials:
 | Key             | Action                                                          |
 | --------------- | --------------------------------------------------------------- |
 | `?`             | Help overlay with every binding, grouped by mode                |
-| `Space`         | Play or pause (MPRIS and MPD)                                   |
+| `Space`         | Play or pause (MPRIS, SMTC and MPD)                             |
 | `n` / `p`       | Next / previous track                                           |
 | `Left`, `Right` | Seek back / forward 5 seconds                                   |
 | `o`             | Line list: sync lyrics to a tapped line, or jump to it with `g` |

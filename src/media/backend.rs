@@ -174,7 +174,7 @@ pub fn default_backend(media: &MediaConfig) -> Arc<dyn MediaBackend> {
 
     #[cfg(target_os = "windows")]
     if selected(BackendKind::Smtc) {
-        backends.push(Arc::new(SmtcBackend));
+        backends.push(Arc::new(SmtcBackend::default()));
     }
 
     if selected(BackendKind::Mpd) && media.mpd.enabled {
