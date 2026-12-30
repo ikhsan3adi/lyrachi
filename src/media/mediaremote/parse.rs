@@ -9,11 +9,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Deserialize;
 
 use crate::core::clock::PlaybackStatus;
+use crate::media::seek::extrapolate_position;
 use crate::media::{BackendKind, PlayerKind, PlayerSnapshot, TrackMeta};
 
-/// A timestamp older than this means `--micros` was ignored (seconds are
-/// reported instead), so the sample age cannot be trusted.
-const MAX_TRUSTED_AGE: Duration = Duration::from_secs(60);
+/// Players publish only when something changes, so a sample can be as old as
+/// the song. Anything older means `--micros` was ignored.
+const MAX_TRUSTED_AGE: Duration = Duration::from_secs(3 * 60 * 60);
 
 #[derive(Debug, Default, Deserialize)]
 pub struct Payload {
@@ -59,6 +60,17 @@ pub struct Poll {
     pub position_ms: u64,
     pub rate: f64,
     pub sample_age: Option<Duration>,
+}
+
+impl Poll {
+    pub fn live_position_ms(&self) -> u64 {
+        extrapolate_position(
+            self.position_ms,
+            self.sample_age.unwrap_or_default(),
+            self.playback,
+            self.rate,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -289,6 +301,19 @@ mod tests {
         assert_eq!(parsed.position_ms, 0);
         assert_eq!(parsed.sample_age, None);
         assert_eq!(parsed.player.id, "music");
+    }
+
+    #[test]
+    fn a_position_published_minutes_ago_keeps_its_age() {
+        let two_minutes_ago = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_micros() as u64
+            - 120_000_000;
+        let parsed =
+            poll(&full_payload().replace("1700000000000000", &two_minutes_ago.to_string()));
+        assert!(parsed.sample_age >= Some(Duration::from_secs(120)));
+        assert!(parsed.live_position_ms() >= 165_000);
     }
 
     #[test]
