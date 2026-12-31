@@ -14,7 +14,7 @@
 
 <div align="center">
 
-[![version](https://img.shields.io/badge/version-0.7.0-blue?style=flat-square)](#building-and-installing)
+[![version](https://img.shields.io/badge/version-0.8.0-blue?style=flat-square)](#building-and-installing)
 [![crates.io](https://img.shields.io/crates/v/lyrachi?style=flat-square&label=crates.io&logo=rust&logoColor=white)](https://crates.io/crates/lyrachi)
 [![rust](https://img.shields.io/badge/rust-1.89%2B-orange?style=flat-square)](#building-and-installing)
 [![platform](https://img.shields.io/badge/platform-Linux%20%C2%B7%20Windows%20%C2%B7%20macOS-red?style=flat-square)](#media-players)
