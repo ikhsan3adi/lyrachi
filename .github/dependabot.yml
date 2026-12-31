@@ -1,0 +1,15 @@
+version: 2
+updates:
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    # Security updates still open pull requests when this is 0.
+    open-pull-requests-limit: 0
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
