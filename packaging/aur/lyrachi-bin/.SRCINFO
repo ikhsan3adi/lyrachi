@@ -1,6 +1,6 @@
 pkgbase = lyrachi-bin
 	pkgdesc = Synchronized lyrics with animated visual stages in your terminal
-	pkgver = 0.6.0
+	pkgver = 0.8.0
 	pkgrel = 1
 	url = https://github.com/ikhsan3adi/lyrachi
 	arch = x86_64
@@ -10,9 +10,9 @@ pkgbase = lyrachi-bin
 	optdepends = mpd: MPD media backend
 	provides = lyrachi
 	conflicts = lyrachi
-	source_x86_64 = lyrachi-bin-0.6.0-x86_64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.6.0/lyrachi-v0.6.0-x86_64-unknown-linux-gnu.tar.gz
-	sha256sums_x86_64 = 8d1080c0910b4ee9a532c7c243c59507114a8d7d39a6341f82f1883407ab14eb
-	source_aarch64 = lyrachi-bin-0.6.0-aarch64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.6.0/lyrachi-v0.6.0-aarch64-unknown-linux-gnu.tar.gz
-	sha256sums_aarch64 = 3cef7c292e8e83b3df8a086df640136170e3d746c02ed38c95a2a92d04b892a4
+	source_x86_64 = lyrachi-bin-0.8.0-x86_64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.8.0/lyrachi-v0.8.0-x86_64-unknown-linux-gnu.tar.gz
+	sha256sums_x86_64 = 055146c9fa6ec2aed37b986e49022533cc468945091b0e168ff027696ea4bde5
+	source_aarch64 = lyrachi-bin-0.8.0-aarch64.tar.gz::https://github.com/ikhsan3adi/lyrachi/releases/download/v0.8.0/lyrachi-v0.8.0-aarch64-unknown-linux-gnu.tar.gz
+	sha256sums_aarch64 = a43ba3370ba358ce6609fdad7f1048d577328c09481011945031f13b25140dbe
 
 pkgname = lyrachi-bin
